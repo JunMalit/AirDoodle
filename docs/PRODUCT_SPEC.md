@@ -43,14 +43,17 @@ material.
 ## 4. Primary user journey
 
 1.  A player opens AirDoodle and chooses **Host game**.
-2.  The host configures a room name, player limit, and round options.
+2.  The host configures a room name, player limit, round options, and
+    optional phase timer (Off, 30, 60, 90, or 120 seconds).
 3.  Other players open AirDoodle and choose **Join game**.
 4.  Players discover and select the host, then accept the connection.
 5.  The host sees the lobby and starts when the group is ready.
 6.  Each player receives a private task for the current phase.
 7.  Players submit their text or drawing.
 8.  The host validates submissions and advances the game when all
-    required submissions arrive or a host-selected timeout expires.
+    required submissions arrive or a host-selected timeout expires. A
+    timed-out phase submits valid active drafts, marks unfinished tasks
+    skipped, and continues the game.
 9.  At the end, the host distributes the completed story chains.
 10. Players view the results and may start another round.
 
@@ -103,9 +106,9 @@ entries inside each chain.
 
 -   Canvas supports touch and stylus input through standard Android
     pointer input.
--   Support pen color palettes, adjustable stroke width and opacity,
-    color sampling, square and circle tools, background fill, undo,
-    clear, and submit.
+-   Support pen color palettes and custom colors, adjustable stroke
+    width and opacity, color sampling, square and circle tools,
+    exact-color connected-region fill, undo, clear, and submit.
 -   Represent a drawing as normalized vector strokes, not only a bitmap.
 -   Each stroke includes color, width, and ordered points.
 -   Normalize coordinates to a 0..1 canvas coordinate space.
@@ -121,6 +124,8 @@ entries inside each chain.
 
 -   Show connected players and connection status.
 -   Host can remove a player and start or cancel a game.
+-   The host may select one shared timer per simultaneous phase or turn
+    it off; supported durations are 30, 60, 90, and 120 seconds.
 -   Joining requires an explicit user action and host acceptance or room
     policy approval.
 -   Room capacity is configurable, with a conservative default of 6

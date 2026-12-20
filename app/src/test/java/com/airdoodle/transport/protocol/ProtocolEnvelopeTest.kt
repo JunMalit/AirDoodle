@@ -13,7 +13,7 @@ class ProtocolEnvelopeTest {
     }
 
     @Test fun rejectsUnsupportedVersion() {
-        val json = """{"protocolVersion":2,"messageId":"m1","type":"PING","sequence":0,"payload":{}}"""
+        val json = """{"protocolVersion":1,"messageId":"m1","type":"PING","sequence":0,"payload":{}}"""
         try {
             ProtocolJson.decode(json.encodeToByteArray())
             fail("Expected version rejection.")
@@ -21,7 +21,7 @@ class ProtocolEnvelopeTest {
     }
 
     @Test fun rejectsInvalidMessageType() {
-        val json = """{"protocolVersion":1,"messageId":"m1","type":"not valid","sequence":0,"payload":{}}"""
+        val json = """{"protocolVersion":2,"messageId":"m1","type":"not valid","sequence":0,"payload":{}}"""
         try {
             ProtocolJson.decode(json.encodeToByteArray())
             fail("Expected type rejection.")

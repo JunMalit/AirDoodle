@@ -10,7 +10,7 @@ class RoomHandshakeTest {
         val hello = RoomHandshake.hello("Jun")
         assertEquals("HELLO", hello.type)
         assertEquals("Jun", hello.payload["displayName"]?.toString()?.trim('"'))
-        assertEquals("1", hello.payload["minProtocolVersion"]?.toString())
+        assertEquals(PROTOCOL_VERSION.toString(), hello.payload["minProtocolVersion"]?.toString())
     }
 
     @Test fun acceptsCompatibleHello() {
@@ -18,8 +18,8 @@ class RoomHandshakeTest {
             RoomHandshake.hello("Player").copy(
                 payload = buildJsonObject {
                     put("displayName", "Player")
-                    put("minProtocolVersion", 1)
-                    put("maxProtocolVersion", 1)
+                    put("minProtocolVersion", PROTOCOL_VERSION)
+                    put("maxProtocolVersion", PROTOCOL_VERSION)
                 }
             ),
             sessionId = "session",
@@ -57,6 +57,19 @@ class RoomHandshakeTest {
             }
         )
         assertTrue(RoomHandshake.acceptHello(hello, "s", "p", "Room", 1, 6).isFailure)
+    }
+
+    @Test fun rejectsVersionOnePeersAfterProtocolUpgrade() {
+        val hello = RoomHandshake.hello("Player").copy(
+            payload = buildJsonObject {
+                put("displayName", "Player")
+                put("minProtocolVersion", 1)
+                put("maxProtocolVersion", 1)
+            }
+        )
+
+        val failure = RoomHandshake.acceptHello(hello, "s", "p", "Room", 1, 6).exceptionOrNull()
+        assertEquals("UNSUPPORTED_PROTOCOL", (failure as HandshakeException).code)
     }
 
     @Test fun welcomeRoundTrips() {

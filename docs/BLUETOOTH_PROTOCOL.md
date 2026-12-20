@@ -2,8 +2,9 @@
 
 ## 1. Status and compatibility
 
-This document defines the initial application protocol over Bluetooth
-Classic RFCOMM. Protocol messages are independent of the transport
+This document defines application protocol version 2 over Bluetooth
+Classic RFCOMM. Version 2 is not wire-compatible with version 1; the
+handshake rejects peers that do not support version 2. Protocol messages are independent of the transport
 implementation.
 
 Use a versioned envelope. Any incompatible wire change requires a
@@ -59,7 +60,7 @@ Every message uses this logical envelope:
 
 ``` json
 {
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "messageId": "random-unique-id",
   "type": "PING",
   "sessionId": "room-session-id",
@@ -88,6 +89,8 @@ protocol versions with a clear error response.
 -   `WELCOME`: host assigns player ID and returns room/session details.
 -   `REJECT`: host rejects connection with a reason code.
 -   `ROOM_SNAPSHOT`: authoritative list of players and room settings.
+-   `PLAYER_REMOVED`: host tells a removed client why its connection is
+    closing.
 -   `PLAYER_JOINED`: host announces a new player.
 -   `PLAYER_LEFT`: host announces a departed player.
 -   `PING`: liveness probe.
@@ -100,7 +103,10 @@ protocol versions with a clear error response.
 -   `GAME_START`: host starts a game.
 -   `GAME_STATE`: host sends authoritative game state snapshot.
 -   `TASK_ASSIGNMENT`: host sends a private task to one client.
--   `PHASE_STARTED`: host announces phase and deadline, if any.
+-   `PHASE_STARTED`: host announces phase and timer duration (0 means
+    untimed).
+-   `PHASE_TIME_UP`: host announces expiration before advancing the
+    phase.
 -   `SUBMISSION`: client submits text or drawing data.
 -   `SUBMISSION_ACK`: host confirms acceptance or rejection.
 -   `PHASE_PROGRESS`: host announces submission progress without
@@ -160,6 +166,13 @@ Drawing submission:
           "width": 0.012,
           "points": [[0.1, 0.2], [0.15, 0.25]]
         }
+      ],
+      "fills": [
+        {
+          "afterStrokeCount": 1,
+          "point": {"x": 0.5, "y": 0.5},
+          "colorArgb": -256
+        }
       ]
     }
   }
@@ -179,6 +192,17 @@ the validator also rejects NaN, infinity, out-of-range coordinates,
 invalid widths, and serialized payloads over the frame limit. Drawing
 payloads preserve `backgroundArgb`. Do not trust client-provided player
 IDs or phase ownership; validate against host state.
+
+Fill operations are replayed in order after the specified number of
+strokes. Each replaces the four-direction-connected cells matching the
+exact tapped pixel color. A drawing is limited to 128 fill operations.
+Skipped timed-out tasks appear in reveal entries with `skipped: true`
+and no text or drawing.
+
+`PHASE_STARTED` carries `gameId`, `phase`, and `timerDurationSeconds`.
+The shared timer is configured by the host; 0 disables it. On expiry,
+the host announces `PHASE_TIME_UP`, accepts in-flight valid submissions
+for up to three seconds, marks remaining tasks skipped, then advances.
 
 ## 7. Reliability and ordering
 
@@ -229,6 +253,9 @@ display-only:
 
 ## 10. Compatibility rules
 
+-   Version 2 adds timer/timeout messages, player-removal notification,
+    fill operations, and skipped reveal entries. Version 1 peers are
+    rejected during handshake.
 -   Ignore unknown optional fields.
 -   Reject unknown required semantics.
 -   Never silently reinterpret a field.

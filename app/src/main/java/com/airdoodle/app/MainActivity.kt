@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.graphics.Bitmap
 import android.provider.DocumentsContract
 import android.os.Bundle
 import android.os.Build
@@ -35,12 +36,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import com.airdoodle.domain.*
 import com.airdoodle.session.ClientGameUiState
@@ -51,6 +55,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -73,6 +78,10 @@ private enum class DrawingPalette(val label: String, val colors: List<Color>) {
     EARTH("Earth", listOf(Color(0xFF4E342E), Color(0xFF795548), Color(0xFFA1887F), Color(0xFF8D6E63), Color(0xFF6D8B74), Color(0xFF9C9A40), Color(0xFFD4A373), Color(0xFFF1E4C3)))
 }
 
+private val gameTimerOptions = listOf(0, 30, 60, 90, 120)
+
+private fun timerLabel(seconds: Int): String = if (seconds == 0) "Off" else "$seconds sec"
+
 @Composable
 private fun AirDoodleApp() {
     val context = LocalContext.current
@@ -88,6 +97,7 @@ private fun AirDoodleApp() {
     var roomName by rememberSaveable { mutableStateOf("AirDoodle room") }
     var roomPlayerLimit by rememberSaveable { mutableIntStateOf(6) }
     var gameRoundMultiplier by rememberSaveable { mutableIntStateOf(1) }
+    var gameTimeLimitSeconds by rememberSaveable { mutableIntStateOf(0) }
     var multiplayerReveal by rememberSaveable { mutableStateOf(false) }
     var roundMultiplier by remember { mutableIntStateOf(1) }
     var state by remember { mutableStateOf<GameState?>(null) }
@@ -156,7 +166,14 @@ private fun AirDoodleApp() {
     val systemBluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val action = pendingSystemAction
         pendingSystemAction = null
-        if (result.resultCode == Activity.RESULT_OK && action != null) {
+        // ACTION_REQUEST_DISCOVERABLE does not return RESULT_OK on success: it returns the
+        // granted duration in seconds (e.g. 300) and RESULT_CANCELED only when the user
+        // declines. ACTION_REQUEST_ENABLE does return RESULT_OK on success.
+        val granted = when (action) {
+            "host" -> result.resultCode != Activity.RESULT_CANCELED
+            else -> result.resultCode == Activity.RESULT_OK
+        }
+        if (action != null && granted) {
             when (action) {
                 "host" -> {
                     roomController.startHosting(roomName.trim(), playerName.trim(), roomPlayerLimit)
@@ -295,6 +312,8 @@ private fun AirDoodleApp() {
                         onPlayerLimit = { roomPlayerLimit = it },
                         roundMultiplier = gameRoundMultiplier,
                         onRoundMultiplier = { gameRoundMultiplier = it },
+                        timerDurationSeconds = gameTimeLimitSeconds,
+                        onTimerDurationSeconds = { gameTimeLimitSeconds = it },
                         error = error,
                         onClearError = { error = null },
                         onStart = { error = null; requestBluetoothAction("host") },
@@ -304,10 +323,13 @@ private fun AirDoodleApp() {
                         state = roomConnectionState,
                         roundMultiplier = gameRoundMultiplier,
                         onRoundMultiplier = { gameRoundMultiplier = it },
+                        timerDurationSeconds = gameTimeLimitSeconds,
+                        onTimerDurationSeconds = { gameTimeLimitSeconds = it },
+                        onRemovePlayer = { roomController.removeLobbyPlayer(it) },
                         gameError = hostGameError,
                         onClearGameError = { roomController.clearHostGameError() },
                         onStartGame = {
-                            roomController.startGame(gameRoundMultiplier)
+                            roomController.startGame(gameRoundMultiplier, gameTimeLimitSeconds)
                             screen = Screen.HOST_GAME
                         },
                         onLeave = { roomController.leaveRoom(); screen = Screen.HOME },
@@ -335,6 +357,8 @@ private fun AirDoodleApp() {
                     )
                     Screen.HOST_GAME -> MultiplayerGameScreen(
                         phase = hostGameState?.game?.phase ?: Phase.PROMPT,
+                        deadlineEpochMillis = hostGameState?.deadlineEpochMillis,
+                        timesUp = hostGameState?.timesUp == true,
                         tasks = hostGameState?.localTasks.orEmpty(),
                         submitted = hostGameState?.submitted ?: 0,
                         total = hostGameState?.total ?: 0,
@@ -349,6 +373,8 @@ private fun AirDoodleApp() {
                     )
                     Screen.CLIENT_GAME -> MultiplayerGameScreen(
                         phase = clientGameState?.phase ?: Phase.PROMPT,
+                        deadlineEpochMillis = clientGameState?.deadlineEpochMillis,
+                        timesUp = clientGameState?.timesUp == true,
                         tasks = clientGameState?.tasks.orEmpty(),
                         submitted = clientGameState?.submitted ?: 0,
                         total = clientGameState?.total ?: 0,
@@ -438,6 +464,8 @@ private fun HostSetupScreen(
     onPlayerLimit: (Int) -> Unit,
     roundMultiplier: Int,
     onRoundMultiplier: (Int) -> Unit,
+    timerDurationSeconds: Int,
+    onTimerDurationSeconds: (Int) -> Unit,
     error: String?,
     onClearError: () -> Unit,
     onStart: () -> Unit,
@@ -470,6 +498,17 @@ private fun HostSetupScreen(
             fontSize = 12.sp,
             color = Color.DarkGray
         )
+        Text("Time per round", fontWeight = FontWeight.SemiBold)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            gameTimerOptions.forEach { seconds ->
+                FilterChip(
+                    selected = timerDurationSeconds == seconds,
+                    onClick = { onTimerDurationSeconds(seconds) },
+                    label = { Text(timerLabel(seconds)) }
+                )
+            }
+        }
+        Text("When time runs out, valid drafts are submitted and unfinished tasks are skipped.", fontSize = 12.sp, color = Color.DarkGray)
         Text("Android will ask before making this device discoverable to nearby players.", fontSize = 12.sp, color = Color.DarkGray)
         if (error != null) AlertText(error, onClearError)
         ActionButton("Make room discoverable", onStart, enabled = roomName.trim().isNotBlank() && playerName.trim().isNotBlank())
@@ -482,6 +521,9 @@ private fun HostLobbyScreen(
     state: RoomConnectionState,
     roundMultiplier: Int,
     onRoundMultiplier: (Int) -> Unit,
+    timerDurationSeconds: Int,
+    onTimerDurationSeconds: (Int) -> Unit,
+    onRemovePlayer: (String) -> Unit,
     gameError: String?,
     onClearGameError: () -> Unit,
     onStartGame: () -> Unit,
@@ -496,12 +538,28 @@ private fun HostLobbyScreen(
                 Text(state.status, color = Color.DarkGray)
                 Text("Players ${state.room.players.size}/${state.room.playerLimit}")
                 state.room.players.forEach { player ->
-                    Text(if (player.isHost) "${player.displayName} · Host" else player.displayName)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (player.isHost) "${player.displayName} · Host" else player.displayName)
+                        if (!player.isHost) {
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { onRemovePlayer(player.id) }) { Text("Remove") }
+                        }
+                    }
                 }
                 Text("Game length", fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = roundMultiplier == 1, onClick = { onRoundMultiplier(1) }, label = { Text("100%") })
                     FilterChip(selected = roundMultiplier == 2, onClick = { onRoundMultiplier(2) }, label = { Text("200%") })
+                }
+                Text("Time per round")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    gameTimerOptions.forEach { seconds ->
+                        FilterChip(
+                            selected = timerDurationSeconds == seconds,
+                            onClick = { onTimerDurationSeconds(seconds) },
+                            label = { Text(timerLabel(seconds)) }
+                        )
+                    }
                 }
                 if (gameError != null) AlertText(gameError, onClearGameError)
                 if (state.room.players.size < 2) {
@@ -644,7 +702,7 @@ private fun GameScreen(
         Text("${phase.name.lowercase().replaceFirstChar { it.uppercase() }}", fontSize = 25.sp, fontWeight = FontWeight.Bold)
         Text("Chain ${state.currentChainIndex + 1} of ${state.chains.size} · ${assignee.name}'s turn", color = Color.DarkGray)
         LinearProgressIndicator(
-            progress = { state.revision.toFloat() / (state.chains.size * (1 + (state.players.size - 1) * 2)).toFloat() },
+            progress = { (state.revision.toFloat() / (state.chains.size * (1 + (state.players.size - 1) * 2)).toFloat()).coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth()
         )
         when (phase) {
@@ -658,8 +716,8 @@ private fun GameScreen(
                 if (source?.text != null) Text("Prompt: ${source.text}", fontWeight = FontWeight.SemiBold)
                 DrawingPad(drawing, onDrawing)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onDrawing(drawing.copy(strokes = drawing.strokes.dropLast(1))) }, enabled = drawing.strokes.isNotEmpty()) { Text("Undo") }
-                    OutlinedButton(onClick = { onDrawing(Drawing(drawing.canvasAspectRatio, emptyList())) }, enabled = drawing.strokes.isNotEmpty() || drawing.backgroundArgb != -1L) { Text("Clear") }
+                    OutlinedButton(onClick = { onDrawing(undoLastDrawingAction(drawing)) }, enabled = drawing.hasDrawingContent()) { Text("Undo") }
+                    OutlinedButton(onClick = { onDrawing(Drawing(drawing.canvasAspectRatio, emptyList())) }, enabled = drawing.hasDrawingContent() || drawing.backgroundArgb != -1L) { Text("Clear") }
                 }
             }
             Phase.CAPTION -> {
@@ -672,13 +730,15 @@ private fun GameScreen(
         }
         if (error != null) AlertText(error) {}
         ActionButton(if (phase == Phase.DRAW) "Submit drawing" else "Submit and pass phone", onSubmit,
-            enabled = if (phase == Phase.DRAW) drawing.strokes.isNotEmpty() || drawing.backgroundArgb != -1L else draft.isNotBlank())
+            enabled = if (phase == Phase.DRAW) drawing.hasDrawingContent() || drawing.backgroundArgb != -1L else draft.isNotBlank())
     }
 }
 
 @Composable
 private fun MultiplayerGameScreen(
     phase: Phase,
+    deadlineEpochMillis: Long?,
+    timesUp: Boolean,
     tasks: List<GameTask>,
     submitted: Int,
     total: Int,
@@ -702,6 +762,21 @@ private fun MultiplayerGameScreen(
     LaunchedEffect(error) {
         if (error != null) localPendingTask = null
     }
+    LaunchedEffect(timesUp, task?.id) {
+        if (timesUp && task != null && localPendingTask != task.id && pendingTaskId != task.id) {
+            when (task.phase) {
+                Phase.PROMPT, Phase.CAPTION -> if (draft.isNotBlank()) {
+                    localPendingTask = task.id
+                    onSubmit(task, draft.trim(), null)
+                }
+                Phase.DRAW -> if (drawing.hasDrawingContent()) {
+                    localPendingTask = task.id
+                    onSubmit(task, null, drawing)
+                }
+                Phase.REVEAL -> Unit
+            }
+        }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -711,9 +786,10 @@ private fun MultiplayerGameScreen(
             TextButton(onClick = onLeave) { Text("Leave game") }
         }
         Text(phase.name.lowercase().replaceFirstChar { it.uppercase() }, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        RoundTimer(deadlineEpochMillis, timesUp)
         if (total > 0) {
             LinearProgressIndicator(
-                progress = { submitted.toFloat() / total.toFloat() },
+                progress = { (submitted.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth()
             )
             Text("Submitted $submitted of $total tasks for this phase.", fontSize = 12.sp, color = Color.DarkGray)
@@ -734,12 +810,12 @@ private fun MultiplayerGameScreen(
                         DrawingPad(drawing, { drawing = it })
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = { drawing = drawing.copy(strokes = drawing.strokes.dropLast(1)) },
-                                enabled = drawing.strokes.isNotEmpty()
+                                onClick = { drawing = undoLastDrawingAction(drawing) },
+                                enabled = drawing.hasDrawingContent()
                             ) { Text("Undo") }
                             OutlinedButton(
                                 onClick = { drawing = Drawing(drawing.canvasAspectRatio, emptyList()) },
-                                enabled = drawing.strokes.isNotEmpty() || drawing.backgroundArgb != -1L
+                                enabled = drawing.hasDrawingContent() || drawing.backgroundArgb != -1L
                             ) { Text("Clear") }
                         }
                     }
@@ -759,7 +835,7 @@ private fun MultiplayerGameScreen(
                         else onSubmit(task, draft.trim(), null)
                     },
                     enabled = !isPending && when (task.phase) {
-                        Phase.DRAW -> drawing.strokes.isNotEmpty() || drawing.backgroundArgb != -1L
+                        Phase.DRAW -> drawing.hasDrawingContent() || drawing.backgroundArgb != -1L
                         Phase.PROMPT, Phase.CAPTION -> draft.isNotBlank()
                         Phase.REVEAL -> false
                     }
@@ -789,8 +865,12 @@ private fun RevealScreen(
                         Text("${chain.id.replace("chain-", "Chain ")}", fontWeight = FontWeight.Bold)
                         chain.entries.forEachIndexed { index, entry ->
                             Text("${index + 1}. ${entry.phase.name}", fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
-                            if (entry.text != null) Text(entry.text)
-                            if (entry.drawing != null) DrawingPreview(entry.drawing)
+                            if (entry.skipped) {
+                                Text("Skipped — no submission received before time ran out.", color = Color.DarkGray)
+                            } else {
+                                if (entry.text != null) Text(entry.text)
+                                if (entry.drawing != null) DrawingPreview(entry.drawing)
+                            }
                         }
                     }
                 }
@@ -805,15 +885,39 @@ private fun RevealScreen(
 }
 
 @Composable
+private fun RoundTimer(deadlineEpochMillis: Long?, timesUp: Boolean) {
+    var now by remember(deadlineEpochMillis, timesUp) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(deadlineEpochMillis, timesUp) {
+        while (deadlineEpochMillis != null && !timesUp && now < deadlineEpochMillis) {
+            delay(250)
+            now = System.currentTimeMillis()
+        }
+    }
+    val label = when {
+        timesUp -> "Time's up!"
+        deadlineEpochMillis == null -> "No round timer"
+        else -> {
+            val secondsLeft = ((deadlineEpochMillis - now).coerceAtLeast(0L) + 999L) / 1_000L
+            "Time left: ${secondsLeft}s"
+        }
+    }
+    Text(label, fontWeight = FontWeight.SemiBold, color = if (timesUp) Color(0xFF762D20) else Color.DarkGray)
+}
+
+@Composable
 private fun DrawingPad(drawing: Drawing, onDrawing: (Drawing) -> Unit) {
     var active by remember { mutableStateOf<List<Point>>(emptyList()) }
     var drawingLimitReached by remember { mutableStateOf(false) }
+    var customColorPickerOpen by remember { mutableStateOf(false) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var tool by remember { mutableStateOf(DrawingTool.PEN) }
     var palette by remember { mutableStateOf(DrawingPalette.CLASSIC) }
-    var colorArgb by remember { mutableLongStateOf(Color(0xFF202124).value.toLong()) }
+    var colorArgb by remember { mutableLongStateOf(DrawingPalette.CLASSIC.colors.first().toArgbLong()) }
     var strokeWidth by remember { mutableFloatStateOf(0.012f) }
     var opacity by remember { mutableFloatStateOf(1f) }
+    val coroutineScope = rememberCoroutineScope()
     val existingPointCount = drawing.strokes.sumOf { it.points.size }
+    val rasterBitmap = rememberDrawingBitmap(drawing, canvasSize)
     LaunchedEffect(drawing) { drawingLimitReached = false }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -826,21 +930,29 @@ private fun DrawingPad(drawing: Drawing, onDrawing: (Drawing) -> Unit) {
             DrawingPalette.values().forEach { item ->
                 FilterChip(selected = palette == item, onClick = {
                     palette = item
-                    colorArgb = item.colors.first().value.toLong()
+                    colorArgb = item.colors.first().toArgbLong()
                 }, label = { Text(item.label) })
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             palette.colors.forEach { color ->
-                val selected = colorArgb == color.value.toLong()
+                val selected = colorArgb == color.toArgbLong()
                 Box(
                     Modifier
                         .size(32.dp)
                         .background(color, CircleShape)
                         .border(if (selected) 3.dp else 1.dp, if (selected) Color.Black else Color.Gray, CircleShape)
-                        .clickable { colorArgb = color.value.toLong() }
+                        .clickable { colorArgb = color.toArgbLong() }
                 )
             }
+        }
+        OutlinedButton(onClick = { customColorPickerOpen = true }) { Text("Custom color") }
+        if (customColorPickerOpen) {
+            CustomColorDialog(
+                initialColor = colorArgb,
+                onDismiss = { customColorPickerOpen = false },
+                onChoose = { colorArgb = it; customColorPickerOpen = false }
+            )
         }
         Text("Pen size", fontSize = 12.sp)
         Slider(value = strokeWidth, onValueChange = { strokeWidth = it }, valueRange = 0.004f..0.05f)
@@ -848,8 +960,8 @@ private fun DrawingPad(drawing: Drawing, onDrawing: (Drawing) -> Unit) {
         Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.1f..1f)
         Text(
             when (tool) {
-                DrawingTool.FILL -> "Tap the canvas to fill its background."
-                DrawingTool.DROPPER -> "Tap a stroke or the background to sample its color."
+                DrawingTool.FILL -> "Tap to replace the connected area of the exact tapped color."
+                DrawingTool.DROPPER -> "Tap any canvas area to sample its exact displayed color."
                 else -> "Drag on the canvas to draw."
             },
             fontSize = 11.sp,
@@ -862,16 +974,45 @@ private fun DrawingPad(drawing: Drawing, onDrawing: (Drawing) -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .height(270.dp)
+                .onSizeChanged { canvasSize = it }
                 .border(1.dp, Color.DarkGray, RoundedCornerShape(8.dp))
                 .pointerInput(tool, drawing, colorArgb, opacity, strokeWidth) {
                     detectTapGestures { offset ->
                         val point = Point((offset.x / size.width).coerceIn(0f, 1f), (offset.y / size.height).coerceIn(0f, 1f))
+                        val canvasWidth = size.width
+                        val canvasHeight = size.height
                         when (tool) {
-                            DrawingTool.FILL -> onDrawing(drawing.copy(backgroundArgb = colorWithOpacity(colorArgb, opacity)))
+                            DrawingTool.FILL -> {
+                                if (drawing.fills.size >= DrawingValidator.MAX_FILLS) {
+                                    drawingLimitReached = true
+                                } else {
+                                    coroutineScope.launch {
+                                        val fill = withContext(Dispatchers.Default) {
+                                            DrawingRasterizer.createFill(
+                                                drawing,
+                                                point,
+                                                colorWithOpacity(colorArgb, opacity),
+                                                canvasWidth,
+                                                canvasHeight
+                                            )
+                                        }
+                                        if (fill != null) onDrawing(drawing.copy(fills = drawing.fills + fill))
+                                    }
+                                }
+                            }
                             DrawingTool.DROPPER -> {
-                                val sampled = DrawingColorSampler.sample(drawing, point)
-                                colorArgb = sampled
-                                opacity = Color(sampled.toULong()).alpha.coerceIn(0.1f, 1f)
+                                coroutineScope.launch {
+                                    val sampled = withContext(Dispatchers.Default) {
+                                        DrawingRasterizer.sampleAt(
+                                            drawing,
+                                            point,
+                                            canvasWidth,
+                                            canvasHeight
+                                        )
+                                    }
+                                    colorArgb = sampled
+                                    opacity = sampled.toComposeColor().alpha.coerceIn(0.1f, 1f)
+                                }
                             }
                             DrawingTool.PEN -> {
                                 if (drawing.strokes.size >= DrawingValidator.MAX_STROKES ||
@@ -937,8 +1078,12 @@ private fun DrawingPad(drawing: Drawing, onDrawing: (Drawing) -> Unit) {
                     )
                 }
         ) {
-            drawRect(Color(drawing.backgroundArgb.toULong()))
-            drawing.strokes.forEach { drawStroke(it) }
+            if (rasterBitmap != null) {
+                drawContext.canvas.nativeCanvas.drawBitmap(rasterBitmap, 0f, 0f, null)
+            } else {
+                drawRect(drawing.backgroundArgb.toComposeColor())
+                drawing.strokes.forEach { drawStroke(it) }
+            }
             if (active.isNotEmpty()) {
                 val activePoints = if (tool == DrawingTool.SQUARE || tool == DrawingTool.CIRCLE) {
                     shapePoints(tool, active.first(), active.last(), size.width, size.height)
@@ -951,14 +1096,94 @@ private fun DrawingPad(drawing: Drawing, onDrawing: (Drawing) -> Unit) {
 
 @Composable
 private fun DrawingPreview(drawing: Drawing) {
-    Canvas(Modifier.fillMaxWidth().height(170.dp).border(1.dp, Color.LightGray, RoundedCornerShape(8.dp)).background(Color.White)) {
-        drawRect(Color(drawing.backgroundArgb.toULong()))
-        drawing.strokes.forEach { drawStroke(it) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val rasterBitmap = rememberDrawingBitmap(drawing, canvasSize)
+    Canvas(
+        Modifier.fillMaxWidth().height(170.dp)
+            .onSizeChanged { canvasSize = it }
+            .border(1.dp, Color.LightGray, RoundedCornerShape(8.dp))
+            .background(Color.White)
+    ) {
+        if (rasterBitmap != null) {
+            drawContext.canvas.nativeCanvas.drawBitmap(rasterBitmap, 0f, 0f, null)
+        } else {
+            drawRect(drawing.backgroundArgb.toComposeColor())
+            drawing.strokes.forEach { drawStroke(it) }
+        }
     }
 }
 
+private data class DrawingBitmapFrame(val drawing: Drawing, val size: IntSize, val bitmap: Bitmap)
+
+@Composable
+private fun rememberDrawingBitmap(drawing: Drawing, size: IntSize): Bitmap? {
+    var frame by remember { mutableStateOf<DrawingBitmapFrame?>(null) }
+    LaunchedEffect(drawing, size) {
+        if (size.width > 0 && size.height > 0) {
+            val bitmap = withContext(Dispatchers.Default) {
+                DrawingRasterizer.render(drawing, size.width, size.height)
+            }
+            frame = DrawingBitmapFrame(drawing, size, bitmap)
+        }
+    }
+    DisposableEffect(frame) {
+        val bitmap = frame?.bitmap
+        onDispose {
+            if (bitmap != null && !bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+    return frame?.takeIf { it.drawing == drawing && it.size == size }?.bitmap
+}
+
+@Composable
+private fun CustomColorDialog(
+    initialColor: Long,
+    onDismiss: () -> Unit,
+    onChoose: (Long) -> Unit
+) {
+    var hsv by remember(initialColor) { mutableStateOf(argbToHsv(initialColor)) }
+    val preview = hsvToArgb(hsv[0], hsv[1], hsv[2])
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Choose a custom color") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Hue: ${hsv[0].toInt()}°", fontSize = 12.sp)
+                Slider(value = hsv[0], onValueChange = { hsv = hsv.copyOf().also { values -> values[0] = it } }, valueRange = 0f..360f)
+                Text("Saturation: ${(hsv[1] * 100).toInt()}%", fontSize = 12.sp)
+                Slider(value = hsv[1], onValueChange = { hsv = hsv.copyOf().also { values -> values[1] = it } }, valueRange = 0f..1f)
+                Text("Brightness: ${(hsv[2] * 100).toInt()}%", fontSize = 12.sp)
+                Slider(value = hsv[2], onValueChange = { hsv = hsv.copyOf().also { values -> values[2] = it } }, valueRange = 0f..1f)
+                Box(
+                    Modifier.fillMaxWidth().height(42.dp)
+                        .background(preview.toComposeColor(), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color.Gray, RoundedCornerShape(8.dp))
+                )
+                Text("#%06X".format(preview.toInt() and 0xFFFFFF), fontSize = 12.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onChoose(preview) }) { Text("Use color") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+private fun Drawing.hasDrawingContent(): Boolean = strokes.isNotEmpty() || fills.isNotEmpty()
+
+private fun undoLastDrawingAction(drawing: Drawing): Drawing {
+    val lastFill = drawing.fills.lastOrNull()
+    if (lastFill != null && lastFill.afterStrokeCount == drawing.strokes.size) {
+        return drawing.copy(fills = drawing.fills.dropLast(1))
+    }
+    if (drawing.strokes.isEmpty()) return drawing
+    val remainingStrokes = drawing.strokes.dropLast(1)
+    return drawing.copy(
+        strokes = remainingStrokes,
+        fills = drawing.fills.filter { it.afterStrokeCount <= remainingStrokes.size }
+    )
+}
+
 private fun DrawScope.drawStroke(stroke: Stroke) {
-    val color = Color(stroke.colorArgb.toULong())
+    val color = stroke.colorArgb.toComposeColor()
     val width = (stroke.width * size.minDimension).coerceAtLeast(2f)
     if (stroke.points.size == 1) {
         val point = stroke.points.single()
@@ -983,7 +1208,7 @@ private fun DrawScope.drawStroke(stroke: Stroke) {
 }
 
 private fun colorWithOpacity(colorArgb: Long, opacity: Float): Long =
-    Color(colorArgb.toULong()).copy(alpha = opacity).value.toLong()
+    colorArgb.toComposeColor().copy(alpha = opacity).toArgbLong()
 
 private fun shapePoints(tool: DrawingTool, start: Point, end: Point, width: Float, height: Float): List<Point> {
     val dx = (end.x - start.x) * width

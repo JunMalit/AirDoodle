@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import java.util.UUID
 
-const val PROTOCOL_VERSION = 1
+const val PROTOCOL_VERSION = 2
 
 /**
  * Versioned wire envelope. Handshake messages may omit sessionId/senderId.

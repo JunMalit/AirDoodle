@@ -9,11 +9,11 @@ The app currently provides a playable **single-device local game**:
 - Kotlin + Jetpack Compose + Material 3.
 - Local-game setup with a player name, 2–6 pass-the-phone participants, and 100%/200% chain counts.
 - Prompt, drawing, and caption phases across multiple story chains.
-- Normalized vector drawing with color palettes, eyedropper, pen size/opacity, square/circle tools, background fill, undo, and clear.
+- Normalized vector drawing with color palettes, a custom HSV color picker, eyedropper, pen size/opacity, square/circle tools, exact-color connected-region fill, undo, and clear.
 - End-of-game story-chain reveal and export of each chain as its own animated GIF into a user-selected folder.
 - Pure Kotlin game/domain layer and focused unit tests.
 
-Bluetooth Classic host/join rooms are integrated with runtime permissions, discoverability, nearby-device scanning, and live lobby membership. Multiplayer games use host-authoritative task assignment, submissions, phase progression, reveal, and the same individual-chain GIF export. The complete multiplayer path still needs validation on two or more physical Android devices; reconnect/resume and application-level authenticated encryption are not implemented.
+Bluetooth Classic host/join rooms are integrated with runtime permissions, discoverability, nearby-device scanning, and live lobby membership. Hosts can remove lobby players and choose a shared phase timer (Off, 30, 60, 90, or 120 seconds); timed-out phases submit valid active drafts, skip unfinished tasks, and continue to reveal. Multiplayer games use host-authoritative task assignment, submissions, phase progression, reveal, and the same individual-chain GIF export. The complete multiplayer path still needs validation on two or more physical Android devices; reconnect/resume and application-level authenticated encryption are not implemented.
 
 ## Open in Android Studio
 
@@ -42,6 +42,6 @@ On Windows, use `.\gradlew.bat test` and `.\gradlew.bat assembleDebug`.
 - `domain/` is pure Kotlin and has no Android or Bluetooth dependencies.
 - Local game UI state is managed in Compose; multiplayer game coordination is handled by host/client game sessions.
 - Drawing coordinates are normalized to 0..1. Client input and host validation limit each drawing to 400 strokes and 4,000 total points, and bound width and coordinates.
-- Drawings include a background color in addition to normalized vector strokes; multiplayer submissions preserve it.
+- Drawings include a background color, normalized vector strokes, and ordered flood-fill operations; multiplayer submissions preserve them.
 
 See the original product and architecture specifications in the repository's `docs/` directory for the full intended scope and protocol requirements.

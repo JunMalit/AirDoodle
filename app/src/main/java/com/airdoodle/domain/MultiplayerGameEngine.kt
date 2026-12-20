@@ -20,6 +20,7 @@ data class MultiplayerGameState(
     val phase: Phase,
     val tasks: List<GameTask>,
     val completedTaskIds: Set<String> = emptySet(),
+    val skippedTaskIds: Set<String> = emptySet(),
     val taskOwners: Map<String, String> = emptyMap(),
     val roundMultiplier: Int = 1,
     val revision: Long = 0,
@@ -71,6 +72,7 @@ class MultiplayerGameEngine(
     ): GameSubmissionResult {
         require(!state.isComplete && !state.isCancelled) { "Game is no longer accepting submissions." }
         require(state.taskOwners[taskId] == playerId) { "Task is assigned to another player." }
+        require(taskId !in state.skippedTaskIds) { "Task expired when time ran out." }
         if (taskId in state.completedTaskIds) return GameSubmissionResult(state, duplicate = true)
         val task = state.tasks.firstOrNull { it.id == taskId }
             ?: throw IllegalArgumentException("Task is not part of the current phase.")
@@ -94,32 +96,57 @@ class MultiplayerGameEngine(
         val chain = updatedChains[chainIndex]
         updatedChains[chainIndex] = chain.copy(entries = chain.entries + entry)
         val completed = state.completedTaskIds + task.id
-        var updatedState = state.copy(
+        val updatedState = state.copy(
             chains = updatedChains,
             completedTaskIds = completed,
             revision = state.revision + 1
         )
         val phaseComplete = state.tasks.all { it.id in completed }
         if (!phaseComplete) return GameSubmissionResult(updatedState, duplicate = false)
+        return GameSubmissionResult(advancePhase(updatedState), duplicate = false)
+    }
 
-        val targetLength = 1 + (players.size - 1) * 2
-        if (updatedChains.all { it.entries.size >= targetLength }) {
-            updatedState = updatedState.copy(phase = Phase.REVEAL, tasks = emptyList(), isComplete = true)
-        } else {
-            val nextPhase = when (state.phase) {
-                Phase.PROMPT -> Phase.DRAW
-                Phase.DRAW -> Phase.CAPTION
-                Phase.CAPTION -> Phase.DRAW
-                Phase.REVEAL -> error("Reveal has no next phase.")
-            }
-            val nextTasks = createTasks(updatedState, nextPhase)
-            updatedState = updatedState.copy(
-                phase = nextPhase,
-                tasks = nextTasks,
-                taskOwners = updatedState.taskOwners + nextTasks.associate { it.id to it.playerId }
+    fun expirePhase(state: MultiplayerGameState): MultiplayerGameState {
+        require(!state.isComplete && !state.isCancelled) { "Game is no longer active." }
+        require(state.phase != Phase.REVEAL) { "Reveal cannot expire." }
+        val missingTasks = state.tasks.filterNot { it.id in state.completedTaskIds }
+        if (missingTasks.isEmpty()) return state
+
+        val updatedChains = state.chains.toMutableList()
+        missingTasks.forEach { task ->
+            val chainIndex = updatedChains.indexOfFirst { it.id == task.chainId }
+            require(chainIndex >= 0) { "Task references an unknown chain." }
+            val chain = updatedChains[chainIndex]
+            updatedChains[chainIndex] = chain.copy(
+                entries = chain.entries + ChainEntry(task.phase, task.playerId, skipped = true)
             )
         }
-        return GameSubmissionResult(updatedState, duplicate = false)
+        val updatedState = state.copy(
+            chains = updatedChains,
+            completedTaskIds = state.completedTaskIds + missingTasks.map { it.id },
+            skippedTaskIds = state.skippedTaskIds + missingTasks.map { it.id },
+            revision = state.revision + missingTasks.size
+        )
+        return advancePhase(updatedState)
+    }
+
+    private fun advancePhase(state: MultiplayerGameState): MultiplayerGameState {
+        val targetLength = 1 + (players.size - 1) * 2
+        if (state.chains.all { it.entries.size >= targetLength }) {
+            return state.copy(phase = Phase.REVEAL, tasks = emptyList(), isComplete = true)
+        }
+        val nextPhase = when (state.phase) {
+            Phase.PROMPT -> Phase.DRAW
+            Phase.DRAW -> Phase.CAPTION
+            Phase.CAPTION -> Phase.DRAW
+            Phase.REVEAL -> error("Reveal has no next phase.")
+        }
+        val nextTasks = createTasks(state, nextPhase)
+        return state.copy(
+            phase = nextPhase,
+            tasks = nextTasks,
+            taskOwners = state.taskOwners + nextTasks.associate { it.id to it.playerId }
+        )
     }
 
     private fun createTasks(state: MultiplayerGameState, phase: Phase): List<GameTask> =

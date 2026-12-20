@@ -150,6 +150,32 @@ class HostRoomSession(
         if (!closed) broadcastSnapshot()
     }
 
+    suspend fun removePlayer(playerId: String) {
+        check(accepting) { "Players can only be removed before the game starts." }
+        val player = snapshot.value.players.firstOrNull { it.id == playerId }
+            ?: throw IllegalArgumentException("Player is no longer in the room.")
+        require(!player.isHost) { "The host cannot be removed." }
+        val connection = lock.withLock { peers[playerId] }
+            ?: throw IllegalStateException("Player is no longer connected.")
+        var notificationFailure: Exception? = null
+        try {
+            connection.send(RoomMessages.playerRemoved(
+                membership.sessionId,
+                host.id,
+                "The host removed you from the room."
+            ))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            notificationFailure = error
+        } finally {
+            removePeer(playerId)
+        }
+        notificationFailure?.let {
+            throw IllegalStateException("Player was removed, but the client could not be notified.", it)
+        }
+    }
+
     private suspend fun broadcastSnapshot() {
         val current = snapshot.value
         val message = RoomMessages.snapshot(current)

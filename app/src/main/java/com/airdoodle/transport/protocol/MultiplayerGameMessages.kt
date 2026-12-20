@@ -31,6 +31,8 @@ data class GameStartDetails(
     val players: List<Player>
 )
 
+data class PhaseStartDetails(val phase: Phase, val timerDurationSeconds: Int)
+
 object MultiplayerGameMessages {
     private val format = ProtocolJson.format
 
@@ -150,6 +152,38 @@ object MultiplayerGameMessages {
         }
     )
 
+    fun phaseStarted(
+        sessionId: String,
+        hostId: String,
+        gameId: String,
+        phase: Phase,
+        timerDurationSeconds: Int
+    ): ProtocolEnvelope = ProtocolEnvelope(
+        type = "PHASE_STARTED",
+        sessionId = sessionId,
+        senderId = hostId,
+        payload = buildJsonObject {
+            put("gameId", gameId)
+            put("phase", phase.name)
+            put("timerDurationSeconds", timerDurationSeconds)
+        }
+    )
+
+    fun phaseTimeUp(
+        sessionId: String,
+        hostId: String,
+        gameId: String,
+        phase: Phase
+    ): ProtocolEnvelope = ProtocolEnvelope(
+        type = "PHASE_TIME_UP",
+        sessionId = sessionId,
+        senderId = hostId,
+        payload = buildJsonObject {
+            put("gameId", gameId)
+            put("phase", phase.name)
+        }
+    )
+
     fun phaseCompleted(
         sessionId: String,
         hostId: String,
@@ -241,6 +275,20 @@ object MultiplayerGameMessages {
             message.payload["submitted"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: error("Progress count missing."),
             message.payload["total"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: error("Progress total missing.")
         )
+    }
+
+    fun parsePhaseStarted(message: ProtocolEnvelope): PhaseStartDetails {
+        require(message.type == "PHASE_STARTED")
+        val duration = message.payload["timerDurationSeconds"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+            ?: error("Timer duration missing.")
+        require(duration in setOf(0, 30, 60, 90, 120)) { "Timer duration is invalid." }
+        return PhaseStartDetails(parsePhase(message.payload["phase"]?.jsonPrimitive?.contentOrNull), duration)
+    }
+
+    fun parsePhaseTimeUp(message: ProtocolEnvelope): Pair<String, Phase> {
+        require(message.type == "PHASE_TIME_UP")
+        return (message.payload["gameId"]?.jsonPrimitive?.contentOrNull ?: error("Game ID missing.")) to
+            parsePhase(message.payload["phase"]?.jsonPrimitive?.contentOrNull)
     }
 
     fun parseAcknowledgement(message: ProtocolEnvelope): SubmissionAcknowledgement {

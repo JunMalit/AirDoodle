@@ -80,6 +80,12 @@ class ClientRoomSession private constructor(
                             _status.value = ClientRoomStatus.HostClosed
                             return@launch
                         }
+                        "PLAYER_REMOVED" -> {
+                            val reason = message.payload["reason"]?.toString()?.trim('"')
+                                ?: "The host removed you from the room."
+                            _status.value = ClientRoomStatus.Disconnected(reason)
+                            return@launch
+                        }
                         "ERROR" -> {
                             val code = message.payload["code"]?.toString()?.trim('"') ?: "ROOM_ERROR"
                             val detail = message.payload["message"]?.toString()?.trim('"') ?: "The host reported an error."
@@ -88,7 +94,8 @@ class ClientRoomSession private constructor(
                         }
                         "PONG" -> Unit
                         "GAME_START", "TASK_ASSIGNMENT", "SUBMISSION_ACK", "PHASE_PROGRESS",
-                        "PHASE_COMPLETED", "GAME_COMPLETED", "REVEAL_DATA", "GAME_CANCELLED" ->
+                        "PHASE_STARTED", "PHASE_TIME_UP", "PHASE_COMPLETED", "GAME_COMPLETED",
+                        "REVEAL_DATA", "GAME_CANCELLED" ->
                             inboundMessages.send(message)
                         else -> throw IllegalStateException("Unexpected lobby message: ${message.type}")
                     }

@@ -190,7 +190,7 @@ class RoomConnectionViewModel(application: Application) : AndroidViewModel(appli
         discoveryJob = null
     }
 
-    fun startGame(roundMultiplier: Int) {
+    fun startGame(roundMultiplier: Int, timerDurationSeconds: Int) {
         val room = hostSession
         if (room == null) {
             _hostGameError.value = "The host room is no longer available."
@@ -206,7 +206,7 @@ class RoomConnectionViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             var candidate: HostGameSession? = null
             try {
-                val gameSession = HostGameSession(room, roundMultiplier, viewModelScope)
+                val gameSession = HostGameSession(room, roundMultiplier, timerDurationSeconds, viewModelScope)
                 candidate = gameSession
                 hostGameSession = gameSession
                 hostGameStateJob?.cancel()
@@ -235,6 +235,19 @@ class RoomConnectionViewModel(application: Application) : AndroidViewModel(appli
 
     fun clearHostGameError() {
         _hostGameError.value = null
+    }
+
+    fun removeLobbyPlayer(playerId: String) {
+        val session = hostSession ?: return
+        viewModelScope.launch {
+            try {
+                session.removePlayer(playerId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _hostGameError.value = error.message ?: "Could not remove this player."
+            }
+        }
     }
 
     fun submitHostTask(taskId: String, text: String? = null, drawing: Drawing? = null) {

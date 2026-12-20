@@ -4,8 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
-import androidx.compose.ui.graphics.Color as ComposeColor
-import androidx.compose.ui.graphics.toArgb
 import com.airdoodle.domain.Drawing
 import com.airdoodle.domain.GameState
 import com.airdoodle.domain.StoryChain
@@ -13,6 +11,7 @@ import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 internal object StoryGifExporter {
     private const val FRAME_SIZE = 240
@@ -49,7 +48,8 @@ internal object StoryGifExporter {
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(FRAME_SIZE, FRAME_SIZE, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
-        canvas.drawColor(drawing?.let { ComposeColor(it.backgroundArgb.toULong()).toArgb() } ?: android.graphics.Color.WHITE)
+        // Drawing colors are 32-bit ARGB values carried in a Long.
+        canvas.drawColor(drawing?.backgroundArgb?.toInt() ?: android.graphics.Color.WHITE)
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.rgb(40, 45, 54)
@@ -111,31 +111,11 @@ internal object StoryGifExporter {
         width: Float,
         height: Float
     ) {
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        val pointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        val shortSide = min(width, height)
-        drawing.strokes.forEach { stroke ->
-            val color = ComposeColor(stroke.colorArgb.toULong()).toArgb()
-            val strokeWidth = (stroke.width * shortSide).coerceAtLeast(1.5f)
-            if (stroke.points.size == 1) {
-                val point = stroke.points.single()
-                pointPaint.color = color
-                canvas.drawCircle(left + point.x * width, top + point.y * height, strokeWidth / 2f, pointPaint)
-            } else {
-                val path = Path()
-                stroke.points.forEachIndexed { index, point ->
-                    val x = left + point.x * width
-                    val y = top + point.y * height
-                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                }
-                strokePaint.color = color
-                strokePaint.strokeWidth = strokeWidth
-                canvas.drawPath(path, strokePaint)
-            }
+        val raster = DrawingRasterizer.render(drawing, width.roundToInt(), height.roundToInt())
+        try {
+            canvas.drawBitmap(raster, left, top, null)
+        } finally {
+            raster.recycle()
         }
     }
 

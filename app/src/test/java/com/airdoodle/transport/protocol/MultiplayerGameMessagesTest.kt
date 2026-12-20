@@ -1,6 +1,7 @@
 package com.airdoodle.transport.protocol
 
 import com.airdoodle.domain.Drawing
+import com.airdoodle.domain.FillRegion
 import com.airdoodle.domain.MultiplayerGameEngine
 import com.airdoodle.domain.Phase
 import com.airdoodle.domain.Player
@@ -40,6 +41,9 @@ class MultiplayerGameMessagesTest {
 
     @Test
     fun submissionPreservesDrawingBackgroundAndStrokeData() {
+        val drawingWithFill = drawing.copy(
+            fills = listOf(FillRegion(1, Point(0.5f, 0.5f), 0xffffff00L))
+        )
         val message = roundTrip(
             MultiplayerGameMessages.submission(
                 sessionId = "room",
@@ -47,16 +51,31 @@ class MultiplayerGameMessagesTest {
                 gameId = "game",
                 taskId = "task",
                 phase = Phase.DRAW,
-                drawing = drawing
+                drawing = drawingWithFill
             )
         )
 
-        assertEquals(drawing, MultiplayerGameMessages.parseSubmission(message).drawing)
+        assertEquals(drawingWithFill, MultiplayerGameMessages.parseSubmission(message).drawing)
+    }
+
+    @Test
+    fun phaseTimerMessagesRoundTrip() {
+        val started = roundTrip(
+            MultiplayerGameMessages.phaseStarted("room", "host", "game", Phase.DRAW, 60)
+        )
+        val details = MultiplayerGameMessages.parsePhaseStarted(started)
+        assertEquals(Phase.DRAW, details.phase)
+        assertEquals(60, details.timerDurationSeconds)
+
+        val timeUp = roundTrip(
+            MultiplayerGameMessages.phaseTimeUp("room", "host", "game", Phase.DRAW)
+        )
+        assertEquals("game" to Phase.DRAW, MultiplayerGameMessages.parsePhaseTimeUp(timeUp))
     }
 
     @Test
     fun revealEntriesRoundTripIndividually() {
-        val entry = com.airdoodle.domain.ChainEntry(Phase.DRAW, "guest", drawing = drawing)
+        val entry = com.airdoodle.domain.ChainEntry(Phase.PROMPT, "guest", skipped = true)
         val message = roundTrip(
             MultiplayerGameMessages.revealEntry("room", "host", "game", 1, 2, entry)
         )

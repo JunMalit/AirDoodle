@@ -49,7 +49,9 @@ the canonical commands in the root README after project setup.
 -   Unknown message type.
 -   Unsupported protocol version.
 -   Invalid and excessive drawing point data.
+-   Exact-color fill replaces only the four-direction-connected target region.
 -   Duplicate message IDs.
+-   Timer/timeout messages and fill-operation serialization.
 
 ### Session
 
@@ -105,6 +107,8 @@ Do not claim broad device compatibility based on a single phone pair.
 -   Verify a client disconnect during a phase.
 -   Verify host disconnect behavior.
 -   Verify final reveal order on every connected device.
+-   Verify host removes a lobby player and the client receives an explicit reason.
+-   Verify a short configured phase timer displays "Time's up!", submits a valid active draft, skips unfinished tasks, and reaches a complete reveal.
 
 ### Gate D --- End of Sprint 4: release readiness
 

@@ -4,6 +4,72 @@ Record durable decisions here. Add new decisions at the top. Do not
 silently reverse an accepted decision; add a superseding entry with
 rationale and migration impact.
 
+## D-010 --- Protocol version 2 for timed rounds and fill data
+
+**Status:** Accepted
+
+**Decision:** Increment the Bluetooth protocol version to 2 when adding
+phase timer messages, player-removal notification, fill operations, and
+skipped reveal entries. Version 1 peers are rejected during handshake.
+
+**Rationale:** Older clients do not understand the new control messages
+or drawing/reveal semantics. Silently accepting them would lead to
+inconsistent game state or missing drawing content.
+
+**Consequences:** All phones in a room must run a protocol-v2 build.
+
+## D-009 --- Host-selected multiplayer phase timer
+
+**Status:** Accepted
+
+**Decision:** The host may disable the shared per-phase timer or choose
+30, 60, 90, or 120 seconds. On expiry, clients submit valid active
+drafts; the host waits three seconds for in-flight submissions, marks
+remaining tasks skipped, and advances.
+
+**Rationale:** Keep timeout behavior consistent across connected
+players while allowing incomplete chains to reach reveal.
+
+**Consequences:** Skipped tasks remain explicit in reveal data and do
+not count as submissions. The timer must be validated on physical
+devices for synchronization and user experience.
+
+## D-008 --- Replayable exact-color fill operations
+
+**Status:** Accepted
+
+**Decision:** Store fills as ordered operations tied to the number of
+strokes already present. Rendering replays each operation as a
+four-direction flood fill over pixels with the exact tapped color.
+
+**Rationale:** This preserves vector strokes and makes repeated fills
+replace prior fills instead of exposing underlying vectors.
+
+**Consequences:** Drawings support at most 128 fill operations; protocol
+version 2 is required to transmit them.
+
+## D-007 --- Drawing colors are 32-bit ARGB ints carried in a Long
+
+**Status:** Accepted
+
+**Decision:** `Stroke.colorArgb` and `Drawing.backgroundArgb` hold a
+32-bit ARGB value (the `android.graphics.Color` int layout) in a Long.
+Opaque white is `-1` and opaque black is `-16777216`, matching
+`BLUETOOTH_PROTOCOL.md`. Both the signed form and the unsigned form
+(`0xFFFFFFFF`) are valid. Convert with `Color(value.toInt())` and
+`Color.toArgb().toLong()`.
+
+**Rationale:** The UI previously stored Compose's packed `Color.value`
+(a ULong embedding a color-space id) for strokes, while the default
+background was an ARGB `-1L`. Rebuilding a `Color` from `-1L.toULong()`
+produces an invalid color-space id and throws, crashing the local game
+when the first drawing screen rendered. A single, platform-neutral
+representation also keeps the wire format independent of Compose.
+
+**Consequences:** `DrawingValidator` rejects any color outside the
+32-bit range, so a remote peer cannot send a value that crashes the
+renderer. Packed Compose values must never be stored in a `Drawing`.
+
 ## D-001 --- Android-first native application
 
 **Status:** Accepted

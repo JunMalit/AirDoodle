@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +28,9 @@ data class HostGameUiState(
     val hostPlayerId: String,
     val submitted: Int,
     val total: Int,
-    val error: String? = null
+    val error: String? = null,
+    val deadlineEpochMillis: Long? = null,
+    val timesUp: Boolean = false
 ) {
     val localTasks: List<GameTask>
         get() = game.tasks.filter { it.playerId == hostPlayerId && it.id !in game.completedTaskIds }
@@ -48,6 +51,7 @@ private data class SubmissionOutcome(
 class HostGameSession(
     private val room: HostRoomSession,
     roundMultiplier: Int,
+    private val timerDurationSeconds: Int,
     parentScope: CoroutineScope
 ) : Closeable {
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
@@ -61,10 +65,12 @@ class HostGameSession(
     private val hostPlayer: Player
     private val peerJob: Job
     private val membershipJob: Job
+    private var phaseTimerJob: Job? = null
 
     init {
         val snapshot = room.snapshot.value
         require(snapshot.players.size >= 2) { "At least two connected players are required to start." }
+        require(timerDurationSeconds in setOf(0, 30, 60, 90, 120)) { "Timer duration is invalid." }
         val players = snapshot.players.map { Player(it.id, it.displayName) }
         hostPlayer = players.first { player ->
             snapshot.players.first { it.id == player.id }.isHost
@@ -103,6 +109,7 @@ class HostGameSession(
                 room.broadcast(MultiplayerGameMessages.gameStart(room.snapshot.value.sessionId, hostPlayer.id, game))
                 sendAssignments(game)
                 room.broadcast(progressMessage(game))
+                startPhaseTimer(game)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -188,6 +195,9 @@ class HostGameSession(
         }
         val assignedTask = game.tasks.firstOrNull { it.id == taskId }
             ?: if (taskId in game.completedTaskIds) {
+                if (taskId in game.skippedTaskIds) {
+                    return@withLock SubmissionOutcome(false, false, "Task expired when time ran out.", null, 0, 0, false, game)
+                }
                 val owner = game.taskOwners[taskId]
                 if (owner == playerId) {
                     return@withLock SubmissionOutcome(true, true, null, null, 0, 0, false, game)
@@ -217,7 +227,9 @@ class HostGameSession(
                     updated.tasks.size
                 },
                 total = updated.tasks.size,
-                error = null
+                error = null,
+                deadlineEpochMillis = if (updated.phase == previousPhase) current.deadlineEpochMillis else null,
+                timesUp = if (updated.phase == previousPhase) current.timesUp else false
             )
             SubmissionOutcome(
                 accepted = true,
@@ -276,6 +288,7 @@ class HostGameSession(
                 } else {
                     sendAssignments(game)
                     room.broadcast(progressMessage(game))
+                    startPhaseTimer(game)
                 }
             } else {
                 room.broadcast(progressMessage(game))
@@ -310,6 +323,85 @@ class HostGameSession(
             game.tasks.size
         )
 
+    private suspend fun startPhaseTimer(game: MultiplayerGameState) {
+        phaseTimerJob?.cancel()
+        val deadline = if (timerDurationSeconds == 0) null
+        else System.currentTimeMillis() + timerDurationSeconds * 1_000L
+        _state.value = _state.value?.copy(deadlineEpochMillis = deadline, timesUp = false)
+        room.broadcast(
+            MultiplayerGameMessages.phaseStarted(
+                room.snapshot.value.sessionId,
+                hostPlayer.id,
+                game.gameId,
+                game.phase,
+                timerDurationSeconds
+            )
+        )
+        if (deadline != null) {
+            phaseTimerJob = scope.launch {
+                delay(timerDurationSeconds * 1_000L)
+                val timedOutPhase = submissionMutex.withLock {
+                    val current = _state.value ?: return@withLock null
+                    if (current.game.phase != game.phase || current.deadlineEpochMillis != deadline ||
+                        current.game.isComplete || current.game.isCancelled
+                    ) {
+                        null
+                    } else {
+                        _state.value = current.copy(timesUp = true)
+                        game.phase
+                    }
+                } ?: return@launch
+
+                try {
+                    room.broadcast(
+                        MultiplayerGameMessages.phaseTimeUp(
+                            room.snapshot.value.sessionId,
+                            hostPlayer.id,
+                            game.gameId,
+                            timedOutPhase
+                        )
+                    )
+                    delay(TIMEOUT_SUBMISSION_GRACE_MILLIS)
+                    submissionMutex.withLock {
+                        val current = _state.value ?: return@withLock
+                        if (current.game.phase != timedOutPhase || current.deadlineEpochMillis != deadline ||
+                            current.game.isComplete || current.game.isCancelled
+                        ) return@withLock
+
+                        val previousSubmitted = current.game.tasks.count { it.id in current.game.completedTaskIds }
+                        val previousTotal = current.game.tasks.size
+                        val updated = engine.expirePhase(current.game)
+                        _state.value = HostGameUiState(
+                            game = updated,
+                            hostPlayerId = hostPlayer.id,
+                            submitted = updated.tasks.count { it.id in updated.completedTaskIds },
+                            total = updated.tasks.size,
+                            deadlineEpochMillis = null,
+                            timesUp = true
+                        )
+                        phaseTimerJob = null
+                        publishTransition(
+                            SubmissionOutcome(
+                                accepted = true,
+                                duplicate = false,
+                                reason = null,
+                                previousPhase = timedOutPhase,
+                                previousSubmitted = previousSubmitted,
+                                previousTotal = previousTotal,
+                                phaseChanged = true,
+                                game = updated
+                            )
+                        )
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    cancelGame(error.message ?: "Could not advance the timed-out round.")
+                }
+            }
+        }
+    }
+
     private suspend fun cancelGame(reason: String) {
         val current = mutex.withLock {
             val value = _state.value ?: return
@@ -339,8 +431,13 @@ class HostGameSession(
     }
 
     override fun close() {
+        phaseTimerJob?.cancel()
         peerJob.cancel()
         membershipJob.cancel()
         scope.cancel()
+    }
+
+    private companion object {
+        const val TIMEOUT_SUBMISSION_GRACE_MILLIS = 3_000L
     }
 }

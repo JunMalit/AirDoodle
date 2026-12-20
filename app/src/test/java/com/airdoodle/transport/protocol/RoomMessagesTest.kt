@@ -6,6 +6,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RoomMessagesTest {
+    @Test fun playerRemovalCarriesAnExplicitReason() {
+        val message = RoomMessages.playerRemoved("session-a", "host", "Removed by the host.")
+
+        assertEquals("PLAYER_REMOVED", message.type)
+        assertEquals("host", message.senderId)
+        assertEquals("Removed by the host.", message.payload["reason"]?.toString()?.trim('"'))
+    }
+
     @Test fun snapshotRoundTripsPlayerListAndRevision() {
         val membership = RoomMembership(
             "session-a", "Doodle Room", 4, RoomPlayer("host", "Host", true)

@@ -6,9 +6,9 @@
 - Home and local-game setup screens with a configurable display name.
 - Local prompt/draw/caption progression with reveal view.
 - 100% and 200% local round settings (one or two starting chains per player).
-- Vector drawing with color palettes, color sampling, pen width and opacity, square and circle tools, background fill, undo, and clear.
+- Vector drawing with color palettes, a custom HSV picker, color sampling, pen width and opacity, square and circle tools, exact-color connected-region fills, undo, and clear.
 - Per-chain animated GIF export through Android's folder picker.
-- Vector drawing data types and bounded drawing validation.
+- Vector drawing data types and bounded drawing validation, including 32-bit ARGB color validation (see D-007).
 - Pure Kotlin game engine and unit tests.
 - Bluetooth runtime permission flow, including legacy location permission for Android 6–11 discovery, Bluetooth enablement, and host discoverability prompts.
 - Host/join Compose flows, nearby device discovery, room handshake, and lobby membership/status display.
@@ -30,7 +30,14 @@
   - Host-authoritative game creation, private per-player task assignments, phase barriers, and task/phase ownership validation.
   - Client submissions with acknowledgements, progress updates, bounded entry-by-entry reveal delivery, and disconnect cancellation.
   - 100% and 200% round modes, with 200% creating two independent story chains per player.
+  - Host-selected phase timer (Off, 30, 60, 90, or 120 seconds); valid active drafts are submitted on timeout, and unfinished tasks are marked skipped before play continues.
   - Prompt, drawing, caption, reveal, and per-chain animated GIF export flows.
+- Host removal of players from the pre-game lobby with client notification and membership updates.
+
+## Fixed in patch 01
+
+- Local game crashed as soon as the first drawing screen rendered. The default drawing background (`-1L`, ARGB white) was being rebuilt with `Color(ULong)`, which treats the value as Compose's packed color and throws while resolving its color space. All drawing colors are now 32-bit ARGB ints carried in a Long, converted with `Color(Int)`.
+- Hosting always reported "Bluetooth visibility was declined." `ACTION_REQUEST_DISCOVERABLE` returns the granted duration (e.g. 300) as its result code, not `RESULT_OK`; only `RESULT_CANCELED` means the user declined.
 
 ## Not yet implemented
 
@@ -41,4 +48,4 @@ Bluetooth host/join and multiplayer game flows are integrated, but have not been
 
 ## Validation status
 
-The project has passed automated Gradle tests/build/lint in earlier increments; rerun the complete suite after the latest multiplayer changes. Physical-device testing of multiplayer was not performed here and remains a release blocker.
+`.\gradlew.bat test assembleDebug lintDebug` passed, and the final unit-test rerun passed. `git diff --check` reported no whitespace errors. Protocol version 2 adds timer/timeout, player-removal, drawing-fill, and skipped-reveal data; version 1 peers are intentionally rejected. Physical-device testing of multiplayer and the new timer behavior was not performed here and remains a release blocker.

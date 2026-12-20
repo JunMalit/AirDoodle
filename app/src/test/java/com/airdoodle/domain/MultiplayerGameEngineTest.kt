@@ -91,4 +91,35 @@ class MultiplayerGameEngineTest {
         assertTrue(state.tasks.all { it.source == null && it.phase == Phase.PROMPT })
         assertFalse(state.isComplete)
     }
+
+    @Test
+    fun expiredPhaseSkipsMissingTasksAndKeepsChainsAlignedThroughReveal() {
+        val engine = MultiplayerGameEngine(players.take(2), gameId = "timed-game")
+        var state = engine.createGame()
+        val firstPrompt = state.tasks.first()
+        val expiredTask = state.tasks.last()
+        state = engine.submit(state, firstPrompt.id, firstPrompt.playerId, text = "A prompt").state
+        state = engine.expirePhase(state)
+
+        assertEquals(Phase.DRAW, state.phase)
+        assertTrue(state.chains.any { chain -> chain.entries.any { it.skipped } })
+        assertTrue(state.chains.all { it.entries.size == 1 })
+        assertTrue(runCatching {
+            engine.submit(state, expiredTask.id, expiredTask.playerId, text = "Late prompt")
+        }.isFailure)
+
+        while (!state.isComplete) {
+            state.tasks.toList().forEach { task ->
+                state = if (task.phase == Phase.DRAW) {
+                    engine.submit(state, task.id, task.playerId, drawing = drawing).state
+                } else {
+                    engine.submit(state, task.id, task.playerId, text = "Story item").state
+                }
+            }
+        }
+
+        assertEquals(Phase.REVEAL, state.phase)
+        assertTrue(state.chains.all { it.entries.size == 3 })
+        assertTrue(state.chains.any { chain -> chain.entries.any { it.skipped } })
+    }
 }

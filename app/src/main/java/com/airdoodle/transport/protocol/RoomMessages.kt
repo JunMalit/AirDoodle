@@ -12,6 +12,14 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.contentOrNull
 
 object RoomMessages {
+    fun playerRemoved(sessionId: String, hostId: String, reason: String): ProtocolEnvelope =
+        ProtocolEnvelope(
+            type = "PLAYER_REMOVED",
+            sessionId = sessionId,
+            senderId = hostId,
+            payload = buildJsonObject { put("reason", reason.take(120)) }
+        )
+
     fun snapshot(snapshot: RoomSnapshot): ProtocolEnvelope = ProtocolEnvelope(
         type = "ROOM_SNAPSHOT",
         sessionId = snapshot.sessionId,

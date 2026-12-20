@@ -33,6 +33,8 @@ data class ClientGameUiState(
     val expectedChainCount: Int = 0,
     val entriesPerChain: Int = 0,
     val revealChains: List<StoryChain>? = null,
+    val deadlineEpochMillis: Long? = null,
+    val timesUp: Boolean = false,
     val error: String? = null
 )
 
@@ -55,6 +57,8 @@ class ClientGameSession(
                         "TASK_ASSIGNMENT" -> applyTaskAssignment(message)
                         "SUBMISSION_ACK" -> applyAcknowledgement(message)
                         "PHASE_PROGRESS" -> applyProgress(message)
+                        "PHASE_STARTED" -> applyPhaseStarted(message)
+                        "PHASE_TIME_UP" -> applyPhaseTimeUp(message)
                         "PHASE_COMPLETED" -> applyPhaseCompleted(message)
                         "GAME_COMPLETED" -> applyGameCompleted(message)
                         "REVEAL_DATA" -> applyRevealEntry(message)
@@ -131,13 +135,41 @@ class ClientGameSession(
         _state.value = current.copy(phase = phase, submitted = submitted, total = total)
     }
 
+    private fun applyPhaseStarted(message: ProtocolEnvelope) {
+        val current = _state.value
+        if (message.payload["gameId"]?.toString()?.trim('"') != current.gameId) return
+        val details = MultiplayerGameMessages.parsePhaseStarted(message)
+        require(details.phase == current.phase) { "Host started a different phase." }
+        _state.value = current.copy(
+            deadlineEpochMillis = if (details.timerDurationSeconds == 0) null
+            else System.currentTimeMillis() + details.timerDurationSeconds * 1_000L,
+            timesUp = false
+        )
+    }
+
+    private fun applyPhaseTimeUp(message: ProtocolEnvelope) {
+        val current = _state.value
+        val (gameId, phase) = MultiplayerGameMessages.parsePhaseTimeUp(message)
+        if (gameId != current.gameId) return
+        require(phase == current.phase) { "Host timed out a different phase." }
+        _state.value = current.copy(timesUp = true)
+    }
+
     private fun applyPhaseCompleted(message: ProtocolEnvelope) {
         val current = _state.value
         if (message.payload["gameId"]?.toString()?.trim('"') != current.gameId) return
         val phase = message.payload["phase"]?.toString()?.trim('"')
             ?.let { runCatching { Phase.valueOf(it) }.getOrNull() }
             ?: error("Host sent an invalid next phase.")
-        _state.value = current.copy(phase = phase, submitted = 0, total = 0)
+        _state.value = current.copy(
+            phase = phase,
+            tasks = emptyList(),
+            pendingTaskId = null,
+            submitted = 0,
+            total = 0,
+            deadlineEpochMillis = null,
+            timesUp = false
+        )
     }
 
     private fun applyGameCompleted(message: ProtocolEnvelope) {
