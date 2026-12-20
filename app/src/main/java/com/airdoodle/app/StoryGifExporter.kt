@@ -11,7 +11,6 @@ import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 internal object StoryGifExporter {
     private const val FRAME_SIZE = 240
@@ -48,8 +47,8 @@ internal object StoryGifExporter {
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(FRAME_SIZE, FRAME_SIZE, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
-        // Drawing colors are 32-bit ARGB values carried in a Long.
-        canvas.drawColor(drawing?.backgroundArgb?.toInt() ?: android.graphics.Color.WHITE)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        if (drawing != null) canvas.drawColor(drawing.backgroundArgb.toInt())
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.rgb(40, 45, 54)
@@ -111,11 +110,34 @@ internal object StoryGifExporter {
         width: Float,
         height: Float
     ) {
-        val raster = DrawingRasterizer.render(drawing, width.roundToInt(), height.roundToInt())
-        try {
-            canvas.drawBitmap(raster, left, top, null)
-        } finally {
-            raster.recycle()
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val pointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val shortSide = min(width, height)
+        // Drawings are square; center the square inside the frame area.
+        val originX = left + (width - shortSide) / 2f
+        val originY = top + (height - shortSide) / 2f
+        drawing.strokes.forEach { stroke ->
+            val color = stroke.colorArgb.toInt()
+            val strokeWidth = (stroke.width * shortSide).coerceAtLeast(1.5f)
+            if (stroke.points.size == 1) {
+                val point = stroke.points.single()
+                pointPaint.color = color
+                canvas.drawCircle(originX + point.x * shortSide, originY + point.y * shortSide, strokeWidth / 2f, pointPaint)
+            } else {
+                val path = Path()
+                stroke.points.forEachIndexed { index, point ->
+                    val x = originX + point.x * shortSide
+                    val y = originY + point.y * shortSide
+                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                strokePaint.color = color
+                strokePaint.strokeWidth = strokeWidth
+                canvas.drawPath(path, strokePaint)
+            }
         }
     }
 

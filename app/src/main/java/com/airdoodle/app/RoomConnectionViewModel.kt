@@ -1,8 +1,8 @@
 package com.airdoodle.app
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Application
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -48,6 +48,9 @@ sealed interface RoomConnectionState {
     data class Failed(val reason: String) : RoomConnectionState
 }
 
+/** Host errors arrive as "CODE: message"; players only need the message. */
+private fun friendlyReason(reason: String): String = reason.replace(Regex("^[A-Z][A-Z0-9_]+: "), "")
+
 class RoomConnectionViewModel(application: Application) : AndroidViewModel(application) {
     private val transport = BluetoothClassicTransport(application)
     private val discovery = BluetoothDiscovery(application)
@@ -76,6 +79,14 @@ class RoomConnectionViewModel(application: Application) : AndroidViewModel(appli
 
     @SuppressLint("MissingPermission")
     fun bluetoothEnabled(): Boolean = transport.isEnabled()
+
+    /** The name other players will see when scanning for this phone. */
+    @SuppressLint("MissingPermission")
+    fun deviceName(): String? = try {
+        BluetoothAdapter.getDefaultAdapter()?.name?.takeIf { it.isNotBlank() }
+    } catch (_: SecurityException) {
+        null
+    }
 
     @SuppressLint("MissingPermission")
     fun startHosting(roomName: String, hostName: String, playerLimit: Int) {
@@ -110,6 +121,19 @@ class RoomConnectionViewModel(application: Application) : AndroidViewModel(appli
             }
         } catch (error: Exception) {
             _state.value = RoomConnectionState.Failed(error.message ?: "Could not start the Bluetooth room.")
+        }
+    }
+
+    fun kickPlayer(playerId: String) {
+        val session = hostSession ?: return
+        viewModelScope.launch {
+            try {
+                session.kick(playerId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The peer is already gone; membership cleanup has run.
+            }
         }
     }
 
@@ -170,7 +194,8 @@ class RoomConnectionViewModel(application: Application) : AndroidViewModel(appli
                 session.status.collect { status ->
                     when (status) {
                         is ClientRoomStatus.Joined -> _state.value = RoomConnectionState.Joined(status.room)
-                        is ClientRoomStatus.Disconnected -> _state.value = RoomConnectionState.Disconnected(status.reason)
+                        is ClientRoomStatus.Disconnected ->
+                            _state.value = RoomConnectionState.Disconnected(friendlyReason(status.reason))
                         ClientRoomStatus.HostClosed -> _state.value = RoomConnectionState.Disconnected("The host closed the room.")
                         ClientRoomStatus.Connecting -> _state.value = RoomConnectionState.Connecting(host.displayName)
                     }
@@ -180,7 +205,10 @@ class RoomConnectionViewModel(application: Application) : AndroidViewModel(appli
                 throw cancelled
             } catch (error: Exception) {
                 pendingConnection?.close()
-                _state.value = RoomConnectionState.Failed(error.message ?: "Could not join this room.")
+                _state.value = RoomConnectionState.Failed(
+                    if (error is com.airdoodle.transport.protocol.HandshakeException) error.message
+                    else "Could not join ${host.displayName}. Make sure that phone is hosting an AirDoodle room, then try again."
+                )
             }
         }
     }
@@ -190,7 +218,7 @@ class RoomConnectionViewModel(application: Application) : AndroidViewModel(appli
         discoveryJob = null
     }
 
-    fun startGame(roundMultiplier: Int, timerDurationSeconds: Int) {
+    fun startGame(roundMultiplier: Int) {
         val room = hostSession
         if (room == null) {
             _hostGameError.value = "The host room is no longer available."
@@ -206,7 +234,7 @@ class RoomConnectionViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             var candidate: HostGameSession? = null
             try {
-                val gameSession = HostGameSession(room, roundMultiplier, timerDurationSeconds, viewModelScope)
+                val gameSession = HostGameSession(room, roundMultiplier, viewModelScope)
                 candidate = gameSession
                 hostGameSession = gameSession
                 hostGameStateJob?.cancel()
@@ -235,19 +263,6 @@ class RoomConnectionViewModel(application: Application) : AndroidViewModel(appli
 
     fun clearHostGameError() {
         _hostGameError.value = null
-    }
-
-    fun removeLobbyPlayer(playerId: String) {
-        val session = hostSession ?: return
-        viewModelScope.launch {
-            try {
-                session.removePlayer(playerId)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                _hostGameError.value = error.message ?: "Could not remove this player."
-            }
-        }
     }
 
     fun submitHostTask(taskId: String, text: String? = null, drawing: Drawing? = null) {
