@@ -1,0 +1,173 @@
+package com.airdoodle.session
+
+import com.airdoodle.transport.bluetooth.BluetoothHostListener
+import com.airdoodle.transport.bluetooth.BluetoothPeerConnection
+import com.airdoodle.transport.bluetooth.BluetoothRoomHandshake
+import com.airdoodle.transport.protocol.ProtocolEnvelope
+import com.airdoodle.transport.protocol.RoomHandshake
+import com.airdoodle.transport.protocol.RoomMessages
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.Closeable
+
+/**
+ * Host-owned room lifecycle. The accept loop performs handshakes sequentially,
+ * then each admitted peer gets exactly one reader coroutine.
+ */
+class HostRoomSession(
+    private val listener: BluetoothHostListener,
+    roomName: String,
+    hostName: String,
+    playerLimit: Int = 6,
+    parentScope: CoroutineScope
+) : Closeable {
+    private val host = RoomPlayer(RoomHandshake.newPlayerId(), hostName.trim(), isHost = true)
+    private val membership = RoomMembership(RoomHandshake.newSessionId(), roomName.trim(), playerLimit, host)
+    private val lock = Mutex()
+    private val peers = linkedMapOf<String, BluetoothPeerConnection>()
+    private val peerJobs = linkedMapOf<String, Job>()
+    private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+    private val _snapshot = MutableStateFlow(membership.snapshot())
+    val snapshot: StateFlow<RoomSnapshot> = _snapshot.asStateFlow()
+    private val _status = MutableStateFlow("Hosting")
+    val status: StateFlow<String> = _status.asStateFlow()
+    private var acceptJob: Job? = null
+    @Volatile private var closed = false
+
+    init {
+        require(roomName.isNotBlank()) { "Room name cannot be blank." }
+        require(hostName.isNotBlank()) { "Host name cannot be blank." }
+        require(playerLimit in 2..6)
+    }
+
+    fun start() {
+        check(!closed) { "Room is closed." }
+        check(acceptJob == null) { "Room is already running." }
+        acceptJob = scope.launch(Dispatchers.IO) {
+            _status.value = "Waiting for players"
+            while (isActive && !closed) {
+                val connection = try {
+                    listener.accept()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (!closed) _status.value = error.message ?: "Host listener stopped"
+                    break
+                }
+                admit(connection)
+            }
+        }
+    }
+
+    private suspend fun admit(connection: BluetoothPeerConnection) {
+        try {
+            val accepted = lock.withLock {
+                BluetoothRoomHandshake.accept(
+                    connection = connection,
+                    sessionId = membership.sessionId,
+                    roomName = membership.roomName,
+                    currentPlayerCount = membership.count,
+                    playerLimit = membership.playerLimit
+                ).also {
+                    membership.add(RoomPlayer(it.playerId, it.displayName))
+                    peers[it.playerId] = connection
+                    _snapshot.value = membership.snapshot()
+                }
+            }
+            broadcastSnapshot()
+            val job = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                readPeer(accepted.playerId, connection)
+            }
+            lock.withLock { peerJobs[accepted.playerId] = job }
+            job.start()
+        } catch (cancelled: CancellationException) {
+            connection.close()
+            throw cancelled
+        } catch (_: Exception) {
+            connection.close()
+        }
+    }
+
+    private suspend fun readPeer(playerId: String, connection: BluetoothPeerConnection) {
+        try {
+            while (!closed) {
+                val message = connection.readNext() ?: break
+                if (message.sessionId != membership.sessionId || message.senderId != playerId) {
+                    connection.send(RoomMessages.error(membership.sessionId, "NOT_AUTHORIZED", "Message identity does not match this connection."))
+                    break
+                }
+                when (message.type) {
+                    "LEAVE_ROOM" -> break
+                    "PING" -> connection.send(ProtocolEnvelope(
+                        type = "PONG", sessionId = membership.sessionId,
+                        senderId = host.id, sequence = message.sequence
+                    ))
+                    "STATE_RESYNC_REQUEST" -> connection.send(RoomMessages.snapshot(snapshot.value))
+                    else -> connection.send(RoomMessages.error(
+                        membership.sessionId, "INVALID_MESSAGE", "Message is not valid during the lobby."
+                    ))
+                }
+            }
+        } catch (_: Exception) {
+            // A dropped socket is handled by the same membership cleanup path.
+        } finally {
+            removePeer(playerId)
+        }
+    }
+
+    private suspend fun removePeer(playerId: String) {
+        val connection = lock.withLock {
+            val removed = peers.remove(playerId) ?: return
+            peerJobs.remove(playerId)
+            membership.remove(playerId)
+            _snapshot.value = membership.snapshot()
+            removed
+        }
+        connection.close()
+        if (!closed) broadcastSnapshot()
+    }
+
+    private suspend fun broadcastSnapshot() {
+        val current = snapshot.value
+        val message = RoomMessages.snapshot(current)
+        val failed = mutableListOf<String>()
+        val destinations = lock.withLock { peers.toMap() }
+        destinations.forEach { (id, connection) ->
+            try { connection.send(message) } catch (_: Exception) { failed += id }
+        }
+        failed.forEach { removePeer(it) }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        _status.value = "Room closed"
+        acceptJob?.cancel()
+        runCatching { listener.close() }
+        scope.launch {
+            val active = lock.withLock { peers.toMap().also { peers.clear(); peerJobs.clear() } }
+            active.values.forEach { connection ->
+                runCatching {
+                    connection.send(ProtocolEnvelope(
+                        type = "HOST_SHUTDOWN",
+                        sessionId = membership.sessionId,
+                        senderId = host.id
+                    ))
+                }
+                connection.close()
+            }
+            scope.cancel()
+        }
+    }
+}
