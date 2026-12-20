@@ -51,8 +51,12 @@ class BluetoothClassicTransport(context: Context) {
             requireConnectPermission()
             val bluetoothAdapter = adapter ?: throw IOException("Bluetooth is not available.")
             if (!bluetoothAdapter.isEnabled) throw IOException("Bluetooth is turned off.")
-            // Discovery can slow connection establishment; stop it before RFCOMM connect.
-            runCatching { bluetoothAdapter.cancelDiscovery() }
+            // Cancel discovery only when the runtime scan permission is still present.
+            if (android.os.Build.VERSION.SDK_INT < 31 ||
+                ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+            ) {
+                bluetoothAdapter.cancelDiscovery()
+            }
             val socket = device.createRfcommSocketToServiceRecord(SERVICE_UUID)
             try {
                 socket.connect()

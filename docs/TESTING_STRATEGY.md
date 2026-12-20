@@ -88,6 +88,7 @@ Do not claim broad device compatibility based on a single phone pair.
 -   Both show consistent player membership.
 -   Test a denied permission path.
 -   Test Bluetooth disabled.
+-   On Android 6–11, test location-permission denial and later grant for discovery; verify AirDoodle does not access location.
 -   Test user cancellation during discovery/connection.
 -   Test client leaving.
 -   Test host closing the room.

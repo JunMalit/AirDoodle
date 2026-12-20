@@ -58,9 +58,12 @@ class BluetoothDiscovery(context: Context) {
                     @Suppress("DEPRECATION")
                     val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE) as? BluetoothDevice
                         ?: return
-                    val name = runCatching { device.name }.getOrNull()
-                        ?.takeIf { it.isNotBlank() }
-                        ?: "Nearby Bluetooth device"
+                    val name = try {
+                        device.name?.takeIf { it.isNotBlank() } ?: "Nearby Bluetooth device"
+                    } catch (error: SecurityException) {
+                        close(error)
+                        return
+                    }
                     trySend(NearbyDevice(device, name))
                 }
             }
@@ -69,7 +72,11 @@ class BluetoothDiscovery(context: Context) {
             ContextCompat.registerReceiver(appContext, receiver, filter, RECEIVER_EXPORTED)
 
             try {
-                adapter.cancelDiscovery()
+                if (android.os.Build.VERSION.SDK_INT < 31 ||
+                    ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                ) {
+                    adapter.cancelDiscovery()
+                }
                 if (!adapter.startDiscovery()) {
                     close(IllegalStateException("Bluetooth discovery could not start."))
                     return@callbackFlow
@@ -79,7 +86,14 @@ class BluetoothDiscovery(context: Context) {
             }
 
             awaitClose {
-                runCatching { adapter.cancelDiscovery() }
+                if (android.os.Build.VERSION.SDK_INT < 31 ||
+                    ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                ) {
+                    try {
+                        adapter.cancelDiscovery()
+                    } catch (_: SecurityException) {
+                    }
+                }
                 runCatching { appContext.unregisterReceiver(receiver) }
             }
         }.collect { nearbyDevice ->

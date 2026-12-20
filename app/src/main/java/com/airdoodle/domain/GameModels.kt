@@ -15,13 +15,16 @@ data class Stroke(
 @Serializable
 data class Drawing(
     val canvasAspectRatio: Float,
-    val strokes: List<Stroke>
+    val strokes: List<Stroke>,
+    val backgroundArgb: Long = -1L
 )
 
+@Serializable
 enum class Phase { PROMPT, DRAW, CAPTION, REVEAL }
 
 enum class ContentKind { TEXT, DRAWING }
 
+@Serializable
 data class ChainEntry(
     val phase: Phase,
     val playerId: String,
@@ -29,13 +32,17 @@ data class ChainEntry(
     val drawing: Drawing? = null
 )
 
+@Serializable
 data class StoryChain(val id: String, val entries: List<ChainEntry>)
 
+@Serializable
 data class Player(val id: String, val name: String)
 
+@Serializable
 data class GameState(
     val players: List<Player>,
     val chains: List<StoryChain>,
+    val roundMultiplier: Int = 1,
     val currentChainIndex: Int = 0,
     val currentPhase: Phase = Phase.PROMPT,
     val revision: Long = 0,
@@ -44,7 +51,7 @@ data class GameState(
 
 object DrawingValidator {
     const val MAX_STROKES = 400
-    const val MAX_POINTS = 12_000
+    const val MAX_POINTS = 4_000
     fun isValid(drawing: Drawing): Boolean {
         if (!drawing.canvasAspectRatio.isFinite() || drawing.canvasAspectRatio <= 0f) return false
         if (drawing.strokes.size > MAX_STROKES) return false

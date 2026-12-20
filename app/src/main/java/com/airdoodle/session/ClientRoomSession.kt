@@ -6,6 +6,7 @@ import com.airdoodle.transport.protocol.JoinedRoom
 import com.airdoodle.transport.protocol.ProtocolEnvelope
 import com.airdoodle.transport.protocol.RoomMessages
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,6 +15,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import java.io.Closeable
 
@@ -33,6 +36,10 @@ class ClientRoomSession private constructor(
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
     private val _status = MutableStateFlow<ClientRoomStatus>(ClientRoomStatus.Connecting)
     val status: StateFlow<ClientRoomStatus> = _status.asStateFlow()
+    private val inboundMessages = Channel<ProtocolEnvelope>(Channel.BUFFERED)
+    val messages: Flow<ProtocolEnvelope> = inboundMessages.receiveAsFlow()
+    val playerId: String get() = joined.playerId
+    val sessionId: String get() = joined.sessionId
     private var reader: Job? = null
     private var lastRevision = -1L
 
@@ -80,6 +87,9 @@ class ClientRoomSession private constructor(
                             return@launch
                         }
                         "PONG" -> Unit
+                        "GAME_START", "TASK_ASSIGNMENT", "SUBMISSION_ACK", "PHASE_PROGRESS",
+                        "PHASE_COMPLETED", "GAME_COMPLETED", "REVEAL_DATA", "GAME_CANCELLED" ->
+                            inboundMessages.send(message)
                         else -> throw IllegalStateException("Unexpected lobby message: ${message.type}")
                     }
                 }
@@ -91,6 +101,7 @@ class ClientRoomSession private constructor(
             } catch (error: Exception) {
                 _status.value = ClientRoomStatus.Disconnected(error.message ?: "Connection lost.")
             } finally {
+                inboundMessages.close()
                 connection.close()
             }
         }
@@ -107,6 +118,14 @@ class ClientRoomSession private constructor(
         ))
     }
 
+    suspend fun sendSubmission(message: ProtocolEnvelope) {
+        require(message.type == "SUBMISSION") { "Only game submissions may be sent by a client." }
+        require(message.sessionId == joined.sessionId && message.senderId == joined.playerId) {
+            "Submission identity does not match this room."
+        }
+        connection.send(message)
+    }
+
     suspend fun leave() {
         runCatching {
             connection.send(RoomMessages.control("LEAVE_ROOM", joined.sessionId, joined.playerId))
@@ -116,6 +135,7 @@ class ClientRoomSession private constructor(
 
     override fun close() {
         reader?.cancel()
+        inboundMessages.close()
         connection.close()
         scope.cancel()
     }

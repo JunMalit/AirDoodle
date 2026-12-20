@@ -3,10 +3,15 @@
 ## Included
 
 - Android Gradle project configuration and Compose application entry point.
-- Home and local-demo setup screens.
+- Home and local-game setup screens with a configurable display name.
 - Local prompt/draw/caption progression with reveal view.
+- 100% and 200% local round settings (one or two starting chains per player).
+- Vector drawing with color palettes, color sampling, pen width and opacity, square and circle tools, background fill, undo, and clear.
+- Per-chain animated GIF export through Android's folder picker.
 - Vector drawing data types and bounded drawing validation.
 - Pure Kotlin game engine and unit tests.
+- Bluetooth runtime permission flow, including legacy location permission for Android 6–11 discovery, Bluetooth enablement, and host discoverability prompts.
+- Host/join Compose flows, nearby device discovery, room handshake, and lobby membership/status display.
 - Bluetooth Classic RFCOMM transport primitives:
   - Stable AirDoodle service UUID.
   - Bonded-device listing and lobby-scoped device discovery.
@@ -21,17 +26,19 @@
   - Client lobby session with snapshot revision handling.
   - LEAVE_ROOM, PING/PONG, STATE_RESYNC_REQUEST, and HOST_SHUTDOWN handling.
   - Unit tests for membership transitions and room snapshot serialization.
+- Multiplayer gameplay:
+  - Host-authoritative game creation, private per-player task assignments, phase barriers, and task/phase ownership validation.
+  - Client submissions with acknowledgements, progress updates, bounded entry-by-entry reveal delivery, and disconnect cancellation.
+  - 100% and 200% round modes, with 200% creating two independent story chains per player.
+  - Prompt, drawing, caption, reveal, and per-chain animated GIF export flows.
 
 ## Not yet implemented
 
-- Runtime permission request flow and Bluetooth-enabled user experience.
-- Host/join Compose UI and lobby connection-status UI.
-- End-to-end physical-device validation of concurrent RFCOMM clients.
-- Integrated multiplayer game messages, private task delivery, submissions, and reveal.
+- End-to-end physical-device validation of concurrent RFCOMM clients and complete multiplayer games.
 - Reconnection/resume and application-level authenticated key establishment.
 
-The local demo remains the only playable game flow. The room lifecycle classes are backend foundations and are not evidence that the app's host/join UI or full multiplayer gameplay is integrated.
+Bluetooth host/join and multiplayer game flows are integrated, but have not been verified on physical devices in this development environment. A drawing is capped at 400 strokes and 4,000 total points to keep submissions bounded. Any transport, scheduling, or device-specific failures must be resolved during real-device validation before considering the multiplayer milestone complete.
 
 ## Validation status
 
-Source and tests were reviewed for consistency, but no Android SDK/Gradle build or unit-test execution was available in this environment. Validate with `./gradlew test`, `./gradlew assembleDebug`, and `./gradlew lint` after applying the patch in Android Studio. Physical-device testing remains required at the Sprint 2 milestone gate.
+The project has passed automated Gradle tests/build/lint in earlier increments; rerun the complete suite after the latest multiplayer changes. Physical-device testing of multiplayer was not performed here and remains a release blocker.

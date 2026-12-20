@@ -4,16 +4,16 @@ Native Android implementation of AirDoodle, an offline drawing-and-telephone par
 
 ## Current build
 
-This first implementation package contains the Android project foundation and a playable **single-device local demo**:
+The app currently provides a playable **single-device local game**:
 
 - Kotlin + Jetpack Compose + Material 3.
-- Portrait-first home and local-game setup screens.
+- Local-game setup with a player name, 2–6 pass-the-phone participants, and 100%/200% chain counts.
 - Prompt, drawing, and caption phases across multiple story chains.
-- Normalized vector-stroke drawing model, drawing preview, undo, and clear.
-- End-of-game story-chain reveal.
+- Normalized vector drawing with color palettes, eyedropper, pen size/opacity, square/circle tools, background fill, undo, and clear.
+- End-of-game story-chain reveal and export of each chain as its own animated GIF into a user-selected folder.
 - Pure Kotlin game/domain layer and focused unit tests.
 
-**Bluetooth multiplayer is not implemented in this build.** Host and Join currently explain that the Bluetooth milestone is still pending. No fake connection success is shown. The next implementation milestone is Bluetooth Classic RFCOMM: permissions, discovery, framed protocol, host/client room state, and two-device testing.
+Bluetooth Classic host/join rooms are integrated with runtime permissions, discoverability, nearby-device scanning, and live lobby membership. Multiplayer games use host-authoritative task assignment, submissions, phase progression, reveal, and the same individual-chain GIF export. The complete multiplayer path still needs validation on two or more physical Android devices; reconnect/resume and application-level authenticated encryption are not implemented.
 
 ## Open in Android Studio
 
@@ -24,22 +24,24 @@ This first implementation package contains the Android project foundation and a 
 5. Install an Android SDK platform for API 35 if prompted.
 6. Select an emulator or connected Android phone and press **Run**.
 
-The project uses Android Gradle Plugin 8.7.3, Kotlin 2.0.21, Compose BOM 2024.12.01, compile/target SDK 35, and min SDK 26. This archive does not include a Gradle wrapper JAR; Android Studio can import the Gradle project and configure the Gradle distribution during sync. If Android Studio asks, use Gradle 8.9.
+The project uses Android Gradle Plugin 8.7.3, Kotlin 2.0.21, Compose BOM 2024.12.01, compile/target SDK 35, and min SDK 26.
 
 ## Tests
 
-After Gradle sync, run the `test` and `assembleDebug` tasks from Android Studio’s Gradle tool window. This archive does not include `gradlew` / `gradlew.bat` or the wrapper JAR, so the shell commands below apply only after you generate a Gradle wrapper from Android Studio or add one locally:
+Run the unit tests and build a debug APK with the checked-in wrapper:
 
 ```bash
 ./gradlew test
 ./gradlew assembleDebug
 ```
 
+On Windows, use `.\gradlew.bat test` and `.\gradlew.bat assembleDebug`.
+
 ## Architecture notes
 
 - `domain/` is pure Kotlin and has no Android or Bluetooth dependencies.
-- UI state is currently managed in Compose for the local demo.
-- Bluetooth transport and host/client session coordination are intentionally not represented as working features yet.
-- Drawing coordinates are normalized to 0..1. The validator bounds stroke count, point count, width, and coordinates.
+- Local game UI state is managed in Compose; multiplayer game coordination is handled by host/client game sessions.
+- Drawing coordinates are normalized to 0..1. Client input and host validation limit each drawing to 400 strokes and 4,000 total points, and bound width and coordinates.
+- Drawings include a background color in addition to normalized vector strokes; multiplayer submissions preserve it.
 
 See the original product and architecture specifications in the repository's `docs/` directory for the full intended scope and protocol requirements.

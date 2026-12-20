@@ -1,5 +1,7 @@
 package com.airdoodle.session
 
+import android.Manifest
+import androidx.annotation.RequiresPermission
 import com.airdoodle.transport.bluetooth.BluetoothHostListener
 import com.airdoodle.transport.bluetooth.BluetoothPeerConnection
 import com.airdoodle.transport.bluetooth.BluetoothRoomHandshake
@@ -7,6 +9,8 @@ import com.airdoodle.transport.protocol.ProtocolEnvelope
 import com.airdoodle.transport.protocol.RoomHandshake
 import com.airdoodle.transport.protocol.RoomMessages
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,7 +23,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import java.io.Closeable
+
+data class HostPeerMessage(val playerId: String, val envelope: ProtocolEnvelope)
 
 /**
  * Host-owned room lifecycle. The accept loop performs handshakes sequentially,
@@ -42,8 +49,11 @@ class HostRoomSession(
     val snapshot: StateFlow<RoomSnapshot> = _snapshot.asStateFlow()
     private val _status = MutableStateFlow("Hosting")
     val status: StateFlow<String> = _status.asStateFlow()
+    private val inboundMessages = Channel<HostPeerMessage>(Channel.BUFFERED)
+    val messages: Flow<HostPeerMessage> = inboundMessages.receiveAsFlow()
     private var acceptJob: Job? = null
     @Volatile private var closed = false
+    @Volatile private var accepting = true
 
     init {
         require(roomName.isNotBlank()) { "Room name cannot be blank." }
@@ -51,18 +61,19 @@ class HostRoomSession(
         require(playerLimit in 2..6)
     }
 
+    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     fun start() {
         check(!closed) { "Room is closed." }
         check(acceptJob == null) { "Room is already running." }
         acceptJob = scope.launch(Dispatchers.IO) {
             _status.value = "Waiting for players"
-            while (isActive && !closed) {
+            while (isActive && !closed && accepting) {
                 val connection = try {
                     listener.accept()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    if (!closed) _status.value = error.message ?: "Host listener stopped"
+                    if (!closed && accepting) _status.value = error.message ?: "Host listener stopped"
                     break
                 }
                 admit(connection)
@@ -109,6 +120,7 @@ class HostRoomSession(
                 }
                 when (message.type) {
                     "LEAVE_ROOM" -> break
+                    "SUBMISSION" -> inboundMessages.send(HostPeerMessage(playerId, message))
                     "PING" -> connection.send(ProtocolEnvelope(
                         type = "PONG", sessionId = membership.sessionId,
                         senderId = host.id, sequence = message.sequence
@@ -149,9 +161,50 @@ class HostRoomSession(
         failed.forEach { removePeer(it) }
     }
 
+    fun stopAccepting() {
+        if (closed || !accepting) return
+        accepting = false
+        acceptJob?.cancel()
+        runCatching { listener.close() }
+        _status.value = "Game in progress"
+    }
+
+    suspend fun sendTo(playerId: String, envelope: ProtocolEnvelope) {
+        require(envelope.sessionId == membership.sessionId) { "Message belongs to another room." }
+        val connection = lock.withLock { peers[playerId] }
+            ?: throw IllegalStateException("Player is no longer connected.")
+        try {
+            connection.send(envelope)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            removePeer(playerId)
+            throw error
+        }
+    }
+
+    suspend fun broadcast(envelope: ProtocolEnvelope) {
+        require(envelope.sessionId == membership.sessionId) { "Message belongs to another room." }
+        val destinations = lock.withLock { peers.toMap() }
+        val failed = mutableListOf<String>()
+        destinations.forEach { (id, connection) ->
+            try {
+                connection.send(envelope)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failed += id
+            }
+        }
+        failed.forEach { removePeer(it) }
+        if (failed.isNotEmpty()) throw IllegalStateException("Could not deliver a room message to every connected player.")
+    }
+
     override fun close() {
         if (closed) return
         closed = true
+        accepting = false
+        inboundMessages.close()
         _status.value = "Room closed"
         acceptJob?.cancel()
         runCatching { listener.close() }

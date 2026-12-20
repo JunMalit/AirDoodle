@@ -81,6 +81,12 @@ the received drawing. - `REVEAL`: view completed chains.
 A configurable game may use a shorter sequence, but phase ordering must
 be deterministic and represented in game state.
 
+The local pass-the-phone setup supports 100% and 200% chain counts. At
+100%, there is one starting chain per player; at 200%, there are two,
+with starting players distributed evenly across the additional chains.
+This option changes the number of independent chains, not the number of
+entries inside each chain.
+
 ### 5.3 Submission behavior
 
 -   A submission is associated with a game ID, round/chain ID, phase,
@@ -97,8 +103,9 @@ be deterministic and represented in game state.
 
 -   Canvas supports touch and stylus input through standard Android
     pointer input.
--   Support pen color, a small set of stroke widths, undo, clear, and
-    submit.
+-   Support pen color palettes, adjustable stroke width and opacity,
+    color sampling, square and circle tools, background fill, undo,
+    clear, and submit.
 -   Represent a drawing as normalized vector strokes, not only a bitmap.
 -   Each stroke includes color, width, and ordered points.
 -   Normalize coordinates to a 0..1 canvas coordinate space.
@@ -107,6 +114,8 @@ be deterministic and represented in game state.
     dimensions.
 -   Raster preview generation may be added for display or export, but
     vector stroke data is the canonical submission.
+-   Allow the completed local reveal to be exported as one animated GIF
+    per story chain, preserving text and drawing entries in chain order.
 
 ## 7. Lobby and room requirements
 

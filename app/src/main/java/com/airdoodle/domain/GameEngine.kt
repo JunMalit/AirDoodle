@@ -1,14 +1,21 @@
 package com.airdoodle.domain
 
 /** Pure game rules. No Android or Bluetooth dependencies. */
-class GameEngine(private val players: List<Player>) {
-    init { require(players.size >= 2) { "A game needs at least two players." } }
+class GameEngine(
+    private val players: List<Player>,
+    private val roundMultiplier: Int = 1
+) {
+    init {
+        require(players.size >= 2) { "A game needs at least two players." }
+        require(roundMultiplier in 1..2) { "Round multiplier must be 100% or 200%." }
+    }
 
     fun createEmptyGame(): GameState = GameState(
         players = players,
-        chains = players.mapIndexed { index, _ ->
+        chains = List(players.size * roundMultiplier) { index ->
             StoryChain(id = "chain-${index + 1}", entries = emptyList())
-        }
+        },
+        roundMultiplier = roundMultiplier
     )
 
     fun appendSubmission(state: GameState, chainIndex: Int, playerId: String, text: String? = null, drawing: Drawing? = null): GameState {

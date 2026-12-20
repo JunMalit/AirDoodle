@@ -21,9 +21,6 @@ class BluetoothPeerConnection internal constructor(
     private val writeMutex = Mutex()
     @Volatile private var closed = false
 
-    val remoteName: String?
-        get() = runCatching { socket.remoteDevice.name }.getOrNull()
-
     suspend fun readNext(): ProtocolEnvelope? = withContext(Dispatchers.IO) {
         check(!closed) { "Connection is closed." }
         val frame = FrameCodec.readFrame(socket.inputStream) ?: return@withContext null

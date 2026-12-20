@@ -129,12 +129,13 @@ Text submission:
 
 ``` json
 {
-  "submissionId": "unique-id",
-  "gameId": "game-id",
-  "chainId": "chain-id",
-  "phase": "PROMPT",
-  "content": {
-    "kind": "TEXT",
+  "type": "SUBMISSION",
+  "sessionId": "room-session-id",
+  "senderId": "assigned-player-id",
+  "payload": {
+    "gameId": "game-id",
+    "taskId": "host-assigned-task-id",
+    "phase": "PROMPT",
     "text": "A penguin driving a tiny bus"
   }
 }
@@ -144,30 +145,40 @@ Drawing submission:
 
 ``` json
 {
-  "submissionId": "unique-id",
-  "gameId": "game-id",
-  "chainId": "chain-id",
-  "phase": "DRAW",
-  "content": {
-    "kind": "DRAWING",
-    "canvasAspectRatio": 1.0,
-    "strokes": [
-      {
-        "colorArgb": -16777216,
-        "width": 0.012,
-        "points": [[0.1, 0.2], [0.15, 0.25]]
-      }
-    ]
+  "type": "SUBMISSION",
+  "sessionId": "room-session-id",
+  "senderId": "assigned-player-id",
+  "payload": {
+    "gameId": "game-id",
+    "taskId": "host-assigned-task-id",
+    "phase": "DRAW",
+    "drawing": {
+      "backgroundArgb": -1,
+      "strokes": [
+        {
+          "colorArgb": -16777216,
+          "width": 0.012,
+          "points": [[0.1, 0.2], [0.15, 0.25]]
+        }
+      ]
+    }
   }
 }
 ```
 
-Drawing constraints: - Coordinates are normalized to 0..1. - Stroke
-width is normalized relative to the canvas short side. - Limit number of
-strokes, points per stroke, and total points. - Reject NaN, infinity,
-out-of-range coordinates, and invalid widths. - Keep the serialized
-payload under the frame limit. - Do not trust client-provided player IDs
-or phase ownership; validate against host state.
+Submissions contain exactly one of `text` or `drawing`; the sender ID is
+the identity assigned by the room handshake. The task ID is privately
+assigned by the host and is used to validate both chain ownership and
+phase. Task assignments are sent individually to each player. Reveal
+entries are sent one at a time so each frame stays bounded.
+
+Drawing constraints: coordinates are normalized to 0..1 and stroke
+width is normalized relative to the canvas short side. The current
+client and host limit drawings to 400 strokes and 4,000 total points;
+the validator also rejects NaN, infinity, out-of-range coordinates,
+invalid widths, and serialized payloads over the frame limit. Drawing
+payloads preserve `backgroundArgb`. Do not trust client-provided player
+IDs or phase ownership; validate against host state.
 
 ## 7. Reliability and ordering
 

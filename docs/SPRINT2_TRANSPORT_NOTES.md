@@ -7,7 +7,7 @@
 - `BluetoothPeerConnection` provides one framed reader and serialized writes.
 - `FrameCodec` uses a 4-byte big-endian payload length and rejects frames outside 1..256 KiB.
 
-Discovery is a lobby-only operation. This increment does not add Wi-Fi, internet, location permission, or continuous scanning during gameplay.
+Discovery is a lobby-only operation. This increment does not add Wi-Fi, internet, or continuous scanning during gameplay. Android 6–11 require coarse/fine location permission for Bluetooth discovery at the platform level; AirDoodle requests it only for discovery and does not use it to determine location. Android 12+ uses Bluetooth scan/connect permissions with `neverForLocation`.
 
 ## Join handshake
 
@@ -33,14 +33,19 @@ Discovery is a lobby-only operation. This increment does not add Wi-Fi, internet
 - Unexpected lobby messages or host disconnects become explicit disconnected states.
 - Clients can request a snapshot, send a liveness ping, or leave gracefully.
 
-## Runtime permissions
+## Runtime permissions and UI
 
-On Android 12+, discovery requires `BLUETOOTH_SCAN` and `BLUETOOTH_CONNECT`; advertising a host service requires `BLUETOOTH_ADVERTISE` and socket operations require `BLUETOOTH_CONNECT`. UI permission prompts and denial handling remain to be integrated.
+- On Android 12+, discovery requires `BLUETOOTH_SCAN` and `BLUETOOTH_CONNECT`; advertising a host service requires `BLUETOOTH_ADVERTISE` and socket operations require `BLUETOOTH_CONNECT`.
+- On Android 6–11, discovery requires coarse/fine location permission under platform policy; these permissions are bounded to API 30 and used only in the join flow.
+- Host setup requests Bluetooth discoverability through Android's system prompt. Joining requests Bluetooth enablement when needed and scans only while the browser is open.
+- Host and join screens display live room membership and connection errors. Multiplayer adds host-authoritative task assignment, submissions, progress, phase barriers, cancellation, and entry-by-entry reveal. The host privately sends each player's tasks; 200% mode may assign multiple tasks to one player in a phase.
 
 ## Validation still required
 
-- Compile and run unit tests in Android Studio.
+- Compile, run unit tests, assemble, and lint with the Gradle wrapper.
 - On two physical devices: discover host, connect, see the same room snapshot, leave, and verify membership updates.
 - With a third device: verify multiple joins and room-full rejection.
 - Verify permission-denied and Bluetooth-disabled paths.
-- Do not call Sprint 2 complete until the full milestone gate in `TESTING_STRATEGY.md` passes.
+- Verify a complete multiplayer game on two or more devices, including prompt, drawing, caption, reveal, and one animated GIF per chain.
+- Verify 200% rounds, drawing limits, host/client disconnect cancellation, and malformed or unauthorized submissions.
+- Do not call the Bluetooth milestone complete until the full milestone gate in `TESTING_STRATEGY.md` passes.
