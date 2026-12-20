@@ -1,0 +1,96 @@
+name: Apply AirDoodle patches
+
+# Manually triggered. Extracts the two patch zips at the repo root, in order
+# (patch first, then merge-fix, so the merge-fix files overwrite the patch's),
+# then pushes the result to a new branch and opens a pull request.
+#
+# Setup: commit both zips to the repo under patches/ with these names:
+#   patches/airdoodle-patch.zip
+#   patches/airdoodle-merge-fix.zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      patch_zip:
+        description: "First zip (extracted first)"
+        default: patches/airdoodle-patch.zip
+        required: true
+      merge_zip:
+        description: "Second zip (extracted second, overwrites the first)"
+        default: patches/airdoodle-merge-fix.zip
+        required: true
+      base_branch:
+        description: "Branch to apply the patches on top of (and open the PR against)"
+        default: main
+        required: true
+      remove_zips:
+        description: "Delete the patch zips from the repo in the same commit"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout base branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base_branch }}
+
+      - name: Verify patch zips exist
+        env:
+          PATCH_ZIP: ${{ inputs.patch_zip }}
+          MERGE_ZIP: ${{ inputs.merge_zip }}
+        run: |
+          for f in "$PATCH_ZIP" "$MERGE_ZIP"; do
+            test -f "$f" || { echo "::error::Missing $f"; exit 1; }
+          done
+
+      - name: Extract patch zip at repo root
+        env:
+          PATCH_ZIP: ${{ inputs.patch_zip }}
+        run: |
+          echo "Contents of $PATCH_ZIP:"
+          unzip -l "$PATCH_ZIP"
+          unzip -o "$PATCH_ZIP" -x '__MACOSX/*' '*.DS_Store' -d .
+
+      - name: Extract merge-fix zip at repo root (after patch)
+        env:
+          MERGE_ZIP: ${{ inputs.merge_zip }}
+        run: |
+          echo "Contents of $MERGE_ZIP:"
+          unzip -l "$MERGE_ZIP"
+          unzip -o "$MERGE_ZIP" -x '__MACOSX/*' '*.DS_Store' -d .
+
+      - name: Remove patch zips
+        if: ${{ inputs.remove_zips }}
+        env:
+          PATCH_ZIP: ${{ inputs.patch_zip }}
+          MERGE_ZIP: ${{ inputs.merge_zip }}
+        run: git rm -f -- "$PATCH_ZIP" "$MERGE_ZIP"
+
+      - name: Commit and open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base_branch }}
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Patches produced no changes; nothing to commit."
+            exit 0
+          fi
+          BRANCH="airdoodle-patches-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git commit -m "Apply AirDoodle patch and merge-fix"
+          git push origin "$BRANCH"
+          gh pr create \
+            --base "$BASE" \
+            --head "$BRANCH" \
+            --title "Apply AirDoodle patch and merge-fix" \
+            --body "Extracted the patch zip, then the merge-fix zip, at the repo root. Triggered by workflow run ${GITHUB_RUN_ID}."
