@@ -67,17 +67,6 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Screen { HOME, SETUP, HOST_SETUP, HOST_LOBBY, JOIN_BROWSER, CLIENT_LOBBY, HOST_GAME, CLIENT_GAME, GAME, REVEAL }
-private enum class DrawingTool(val label: String) {
-    PEN("Pen"), SQUARE("Square"), CIRCLE("Circle"), DROPPER("Dropper"), FILL("Fill")
-}
-
-private enum class DrawingPalette(val label: String, val colors: List<Color>) {
-    CLASSIC("Classic", listOf(Color(0xFF202124), Color(0xFFFFFFFF), Color(0xFFE53935), Color(0xFFFB8C00), Color(0xFFFDD835), Color(0xFF43A047), Color(0xFF1E88E5), Color(0xFF8E24AA))),
-    BRIGHT("Bright", listOf(Color(0xFFEF476F), Color(0xFFFF7F11), Color(0xFFFFD166), Color(0xFF06D6A0), Color(0xFF118AB2), Color(0xFF073B4C), Color(0xFF9B5DE5), Color(0xFFF15BB5))),
-    PASTEL("Pastel", listOf(Color(0xFFFFADAD), Color(0xFFFFD6A5), Color(0xFFFDFFB6), Color(0xFFCAFFBF), Color(0xFF9BF6FF), Color(0xFFA0C4FF), Color(0xFFBDB2FF), Color(0xFFFFC6FF))),
-    EARTH("Earth", listOf(Color(0xFF4E342E), Color(0xFF795548), Color(0xFFA1887F), Color(0xFF8D6E63), Color(0xFF6D8B74), Color(0xFF9C9A40), Color(0xFFD4A373), Color(0xFFF1E4C3)))
-}
-
 private val gameTimerOptions = listOf(0, 30, 60, 90, 120)
 
 private fun timerLabel(seconds: Int): String = if (seconds == 0) "Off" else "$seconds sec"
@@ -723,11 +712,7 @@ private fun GameScreen(
                 val source = chain.entries.lastOrNull()
                 Text("Draw what you think this means.")
                 if (source?.text != null) Text("Prompt: ${source.text}", fontWeight = FontWeight.SemiBold)
-                DrawingPad(drawing, onDrawing)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onDrawing(undoLastDrawingAction(drawing)) }, enabled = drawing.hasDrawingContent()) { Text("Undo") }
-                    OutlinedButton(onClick = { onDrawing(Drawing(drawing.canvasAspectRatio, emptyList())) }, enabled = drawing.hasDrawingContent() || drawing.backgroundArgb != -1L) { Text("Clear") }
-                }
+                DrawingPad(drawing, onDrawing, source?.text)
             }
             Phase.CAPTION -> {
                 Text("Describe the drawing in one sentence.")
@@ -829,17 +814,7 @@ private fun MultiplayerGameScreen(
                     Phase.DRAW -> {
                         Text("Draw what you think this means.")
                         task.source?.text?.let { Text("Prompt: $it", fontWeight = FontWeight.SemiBold) }
-                        DrawingPad(drawing, { drawing = it })
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { drawing = undoLastDrawingAction(drawing) },
-                                enabled = drawing.hasDrawingContent()
-                            ) { Text("Undo") }
-                            OutlinedButton(
-                                onClick = { drawing = Drawing(drawing.canvasAspectRatio, emptyList()) },
-                                enabled = drawing.hasDrawingContent() || drawing.backgroundArgb != -1L
-                            ) { Text("Clear") }
-                        }
+                        DrawingPad(drawing, { drawing = it }, task.source?.text, deadlineEpochMillis)
                     }
                     Phase.CAPTION -> {
                         Text("Describe the drawing in one sentence.")
@@ -927,201 +902,11 @@ private fun RoundTimer(deadlineEpochMillis: Long?, timesUp: Boolean) {
 }
 
 @Composable
-private fun DrawingPad(drawing: Drawing, onDrawing: (Drawing) -> Unit) {
-    var active by remember { mutableStateOf<List<Point>>(emptyList()) }
-    var drawingLimitReached by remember { mutableStateOf(false) }
-    var customColorPickerOpen by remember { mutableStateOf(false) }
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    var tool by remember { mutableStateOf(DrawingTool.PEN) }
-    var palette by remember { mutableStateOf(DrawingPalette.CLASSIC) }
-    var colorArgb by remember { mutableLongStateOf(DrawingPalette.CLASSIC.colors.first().toArgbLong()) }
-    var strokeWidth by remember { mutableFloatStateOf(0.012f) }
-    var opacity by remember { mutableFloatStateOf(1f) }
-    val coroutineScope = rememberCoroutineScope()
-    val existingPointCount = drawing.strokes.sumOf { it.points.size }
-    val rasterBitmap = rememberDrawingBitmap(drawing, canvasSize)
-    LaunchedEffect(drawing) { drawingLimitReached = false }
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DrawingTool.values().forEach { item ->
-                FilterChip(selected = tool == item, onClick = { tool = item }, label = { Text(item.label) })
-            }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DrawingPalette.values().forEach { item ->
-                FilterChip(selected = palette == item, onClick = {
-                    palette = item
-                    colorArgb = item.colors.first().toArgbLong()
-                }, label = { Text(item.label) })
-            }
-        }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            palette.colors.forEach { color ->
-                val selected = colorArgb == color.toArgbLong()
-                Box(
-                    Modifier
-                        .size(32.dp)
-                        .background(color, CircleShape)
-                        .border(if (selected) 3.dp else 1.dp, if (selected) Color.Black else Color.Gray, CircleShape)
-                        .clickable { colorArgb = color.toArgbLong() }
-                )
-            }
-        }
-        OutlinedButton(onClick = { customColorPickerOpen = true }) { Text("Custom color") }
-        if (customColorPickerOpen) {
-            CustomColorDialog(
-                initialColor = colorArgb,
-                onDismiss = { customColorPickerOpen = false },
-                onChoose = { colorArgb = it; customColorPickerOpen = false }
-            )
-        }
-        Text("Pen size", fontSize = 12.sp)
-        Slider(value = strokeWidth, onValueChange = { strokeWidth = it }, valueRange = 0.004f..0.05f)
-        Text("Opacity: ${(opacity * 100).toInt()}%", fontSize = 12.sp)
-        Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.1f..1f)
-        Text(
-            when (tool) {
-                DrawingTool.FILL -> "Tap to replace the connected area of the exact tapped color."
-                DrawingTool.DROPPER -> "Tap any canvas area to sample its exact displayed color."
-                else -> "Drag on the canvas to draw."
-            },
-            fontSize = 11.sp,
-            color = Color.DarkGray
-        )
-        if (drawingLimitReached) {
-            Text("Drawing limit reached. Undo or clear strokes before adding more.", fontSize = 11.sp, color = Color(0xFF762D20))
-        }
-        Canvas(
-            Modifier
-                .fillMaxWidth()
-                .height(270.dp)
-                .onSizeChanged { canvasSize = it }
-                .border(1.dp, Color.DarkGray, RoundedCornerShape(8.dp))
-                .pointerInput(tool, drawing, colorArgb, opacity, strokeWidth) {
-                    detectTapGestures { offset ->
-                        val point = Point((offset.x / size.width).coerceIn(0f, 1f), (offset.y / size.height).coerceIn(0f, 1f))
-                        val canvasWidth = size.width
-                        val canvasHeight = size.height
-                        when (tool) {
-                            DrawingTool.FILL -> {
-                                if (drawing.fills.size >= DrawingValidator.MAX_FILLS) {
-                                    drawingLimitReached = true
-                                } else {
-                                    coroutineScope.launch {
-                                        val fill = withContext(Dispatchers.Default) {
-                                            DrawingRasterizer.createFill(
-                                                drawing,
-                                                point,
-                                                colorWithOpacity(colorArgb, opacity),
-                                                canvasWidth,
-                                                canvasHeight
-                                            )
-                                        }
-                                        if (fill != null) onDrawing(drawing.copy(fills = drawing.fills + fill))
-                                    }
-                                }
-                            }
-                            DrawingTool.DROPPER -> {
-                                coroutineScope.launch {
-                                    val sampled = withContext(Dispatchers.Default) {
-                                        DrawingRasterizer.sampleAt(
-                                            drawing,
-                                            point,
-                                            canvasWidth,
-                                            canvasHeight
-                                        )
-                                    }
-                                    colorArgb = sampled
-                                    opacity = sampled.toComposeColor().alpha.coerceIn(0.1f, 1f)
-                                }
-                            }
-                            DrawingTool.PEN -> {
-                                if (drawing.strokes.size >= DrawingValidator.MAX_STROKES ||
-                                    existingPointCount >= DrawingValidator.MAX_POINTS
-                                ) {
-                                    drawingLimitReached = true
-                                } else {
-                                    onDrawing(drawing.copy(
-                                        strokes = drawing.strokes + Stroke(colorWithOpacity(colorArgb, opacity), strokeWidth, listOf(point))
-                                    ))
-                                }
-                            }
-                            DrawingTool.SQUARE, DrawingTool.CIRCLE -> Unit
-                        }
-                    }
-                }
-                .pointerInput(tool, drawing, colorArgb, opacity, strokeWidth) {
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            if (tool == DrawingTool.PEN || tool == DrawingTool.SQUARE || tool == DrawingTool.CIRCLE) {
-                                if (drawing.strokes.size >= DrawingValidator.MAX_STROKES ||
-                                    existingPointCount >= DrawingValidator.MAX_POINTS
-                                ) {
-                                    active = emptyList()
-                                    drawingLimitReached = true
-                                } else {
-                                    active = listOf(Point((offset.x / size.width).coerceIn(0f, 1f), (offset.y / size.height).coerceIn(0f, 1f)))
-                                }
-                            }
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            if (active.isNotEmpty()) {
-                                if (existingPointCount + active.size < DrawingValidator.MAX_POINTS) {
-                                    active = active + Point(
-                                        (change.position.x / size.width).coerceIn(0f, 1f),
-                                        (change.position.y / size.height).coerceIn(0f, 1f)
-                                    )
-                                } else {
-                                    drawingLimitReached = true
-                                }
-                            }
-                        },
-                        onDragEnd = {
-                            if (active.isNotEmpty()) {
-                                val points = when (tool) {
-                                    DrawingTool.SQUARE, DrawingTool.CIRCLE -> shapePoints(tool, active.first(), active.last(), size.width.toFloat(), size.height.toFloat())
-                                    else -> active
-                                }
-                                if (existingPointCount + points.size > DrawingValidator.MAX_POINTS ||
-                                    drawing.strokes.size >= DrawingValidator.MAX_STROKES
-                                ) {
-                                    drawingLimitReached = true
-                                } else {
-                                    onDrawing(drawing.copy(strokes = drawing.strokes + Stroke(
-                                        colorWithOpacity(colorArgb, opacity), strokeWidth, points
-                                    )))
-                                }
-                                active = emptyList()
-                            }
-                        },
-                        onDragCancel = { active = emptyList() }
-                    )
-                }
-        ) {
-            if (rasterBitmap != null) {
-                drawContext.canvas.nativeCanvas.drawBitmap(rasterBitmap, 0f, 0f, null)
-            } else {
-                drawRect(drawing.backgroundArgb.toComposeColor())
-                drawing.strokes.forEach { drawStroke(it) }
-            }
-            if (active.isNotEmpty()) {
-                val activePoints = if (tool == DrawingTool.SQUARE || tool == DrawingTool.CIRCLE) {
-                    shapePoints(tool, active.first(), active.last(), size.width, size.height)
-                } else active
-                drawStroke(Stroke(colorWithOpacity(colorArgb, opacity), strokeWidth, activePoints))
-            }
-        }
-    }
-}
-
-@Composable
 private fun DrawingPreview(drawing: Drawing) {
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val rasterBitmap = rememberDrawingBitmap(drawing, canvasSize)
     Canvas(
-        Modifier.fillMaxWidth().height(170.dp)
+        Modifier.aspectRatio(drawing.canvasAspectRatio)
             .onSizeChanged { canvasSize = it }
             .border(1.dp, Color.LightGray, RoundedCornerShape(8.dp))
             .background(Color.White)
@@ -1138,7 +923,7 @@ private fun DrawingPreview(drawing: Drawing) {
 private data class DrawingBitmapFrame(val drawing: Drawing, val size: IntSize, val bitmap: Bitmap)
 
 @Composable
-private fun rememberDrawingBitmap(drawing: Drawing, size: IntSize): Bitmap? {
+internal fun rememberDrawingBitmap(drawing: Drawing, size: IntSize): Bitmap? {
     var frame by remember { mutableStateOf<DrawingBitmapFrame?>(null) }
     LaunchedEffect(drawing, size) {
         if (size.width > 0 && size.height > 0) {
@@ -1158,7 +943,7 @@ private fun rememberDrawingBitmap(drawing: Drawing, size: IntSize): Bitmap? {
 }
 
 @Composable
-private fun CustomColorDialog(
+internal fun CustomColorDialog(
     initialColor: Long,
     onDismiss: () -> Unit,
     onChoose: (Long) -> Unit
@@ -1189,9 +974,9 @@ private fun CustomColorDialog(
     )
 }
 
-private fun Drawing.hasDrawingContent(): Boolean = strokes.isNotEmpty() || fills.isNotEmpty()
+internal fun Drawing.hasDrawingContent(): Boolean = strokes.isNotEmpty() || fills.isNotEmpty()
 
-private fun undoLastDrawingAction(drawing: Drawing): Drawing {
+internal fun undoLastDrawingAction(drawing: Drawing): Drawing {
     val lastFill = drawing.fills.lastOrNull()
     if (lastFill != null && lastFill.afterStrokeCount == drawing.strokes.size) {
         return drawing.copy(fills = drawing.fills.dropLast(1))
@@ -1204,7 +989,7 @@ private fun undoLastDrawingAction(drawing: Drawing): Drawing {
     )
 }
 
-private fun DrawScope.drawStroke(stroke: Stroke) {
+internal fun DrawScope.drawStroke(stroke: Stroke) {
     val color = stroke.colorArgb.toComposeColor()
     val width = (stroke.width * size.minDimension).coerceAtLeast(2f)
     if (stroke.points.size == 1) {
@@ -1227,30 +1012,6 @@ private fun DrawScope.drawStroke(stroke: Stroke) {
             join = androidx.compose.ui.graphics.StrokeJoin.Round
         )
     )
-}
-
-private fun colorWithOpacity(colorArgb: Long, opacity: Float): Long =
-    colorArgb.toComposeColor().copy(alpha = opacity).toArgbLong()
-
-private fun shapePoints(tool: DrawingTool, start: Point, end: Point, width: Float, height: Float): List<Point> {
-    val dx = (end.x - start.x) * width
-    val dy = (end.y - start.y) * height
-    if (tool == DrawingTool.SQUARE) {
-        val side = maxOf(abs(dx), abs(dy))
-        val x2 = (start.x + side / width * if (dx < 0f) -1f else 1f).coerceIn(0f, 1f)
-        val y2 = (start.y + side / height * if (dy < 0f) -1f else 1f).coerceIn(0f, 1f)
-        return listOf(start, Point(x2, start.y), Point(x2, y2), Point(start.x, y2), start)
-    }
-    val radius = maxOf(abs(dx), abs(dy)) / 2f
-    val centerX = (start.x + end.x) / 2f
-    val centerY = (start.y + end.y) / 2f
-    return (0..48).map { index ->
-        val angle = (index / 48f) * 2f * Math.PI.toFloat()
-        Point(
-            (centerX + cos(angle) * radius / width).coerceIn(0f, 1f),
-            (centerY + sin(angle) * radius / height).coerceIn(0f, 1f)
-        )
-    }
 }
 
 @Composable

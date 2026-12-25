@@ -14,7 +14,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal object StoryGifExporter {
-    private const val FRAME_SIZE = 240
+    private const val FRAME_SIZE = 300
+    private const val FRAME_HEIGHT = 400
 
     fun fileName(chainIndex: Int): String = "AirDoodle_Chain_%02d.gif".format(chainIndex + 1)
 
@@ -24,12 +25,14 @@ internal object StoryGifExporter {
         require(chain.entries.isNotEmpty()) { "Cannot export an empty story chain." }
 
         val buffered = BufferedOutputStream(output)
-        val gif = GifWriter(buffered, FRAME_SIZE, FRAME_SIZE)
+        val gif = GifWriter(buffered, FRAME_SIZE, FRAME_HEIGHT)
         gif.start()
         chain.entries.forEachIndexed { entryIndex, entry ->
-            val bitmap = renderEntry(chain, chainIndex, entryIndex, entry.phase.name, entry.text, entry.drawing)
+            val author = state.players.firstOrNull { it.id == entry.playerId }?.name ?: "Unknown"
+            val shown = if (entry.skipped) "Skipped" else entry.text
+            val bitmap = renderEntry(chain, chainIndex, entryIndex, entry.phase.name, shown, entry.drawing, author)
             try {
-                gif.writeFrame(bitmap)
+                gif.writeFrame(bitmap, if (entry.drawing != null) 450 else 350)
             } finally {
                 bitmap.recycle()
             }
@@ -44,9 +47,10 @@ internal object StoryGifExporter {
         entryIndex: Int,
         phase: String,
         text: String?,
-        drawing: Drawing?
+        drawing: Drawing?,
+        author: String
     ): Bitmap {
-        val bitmap = Bitmap.createBitmap(FRAME_SIZE, FRAME_SIZE, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(FRAME_SIZE, FRAME_HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
         // Drawing colors are 32-bit ARGB values carried in a Long.
         canvas.drawColor(drawing?.backgroundArgb?.toInt() ?: android.graphics.Color.WHITE)
@@ -59,18 +63,23 @@ internal object StoryGifExporter {
         }
         canvas.drawText("Chain ${chainIndex + 1}  ·  ${phase.lowercase().replaceFirstChar { it.uppercase() }}", FRAME_SIZE / 2f, 27f, titlePaint)
 
+        titlePaint.textSize = 14f
+        canvas.drawText("by $author", FRAME_SIZE / 2f, 46f, titlePaint)
+
         if (text != null) {
             drawWrappedText(canvas, text, 14f, 52f, FRAME_SIZE - 28f)
         }
         if (drawing != null) {
-            drawDrawing(canvas, drawing, 12f, 44f, FRAME_SIZE - 24f, FRAME_SIZE - 56f)
+            val ratio = drawing.canvasAspectRatio
+            val h = min(FRAME_HEIGHT - 80f, (FRAME_SIZE - 24f) / ratio)
+            drawDrawing(canvas, drawing, (FRAME_SIZE - h * ratio) / 2f, 56f, h * ratio, h)
         }
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.DKGRAY
             textSize = 11f
             textAlign = Paint.Align.RIGHT
         }
-        canvas.drawText("${entryIndex + 1}/${chain.entries.size}", FRAME_SIZE - 10f, FRAME_SIZE - 8f, footerPaint)
+        canvas.drawText("${entryIndex + 1}/${chain.entries.size}", FRAME_SIZE - 10f, FRAME_HEIGHT - 8f, footerPaint)
         return bitmap
     }
 
@@ -96,7 +105,7 @@ internal object StoryGifExporter {
         if (line.isNotEmpty()) lines += line
         val visibleLines = lines.take(8)
         val lineHeight = 27f
-        val startY = top + (FRAME_SIZE - top - 20f - visibleLines.size * lineHeight) / 2f + lineHeight
+        val startY = top + (FRAME_HEIGHT - top - 20f - visibleLines.size * lineHeight) / 2f + lineHeight
         visibleLines.forEachIndexed { index, value ->
             val display = if (index == visibleLines.lastIndex && lines.size > visibleLines.size) "$value…" else value
             canvas.drawText(display, left + width / 2f, startY + index * lineHeight, paint)
@@ -144,15 +153,17 @@ internal object StoryGifExporter {
             output.write(byteArrayOf(0x03, 0x01, 0x00, 0x00, 0x00))
         }
 
-        fun writeFrame(bitmap: Bitmap) {
+        fun writeFrame(bitmap: Bitmap, delayCs: Int) {
             val pixels = IntArray(width * height)
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-            writeIndexedFrame(pixels)
+            writeIndexedFrame(pixels, delayCs)
         }
 
-        fun writeIndexedFrame(pixels: IntArray) {
+        fun writeIndexedFrame(pixels: IntArray, delayCs: Int = 350) {
             require(pixels.size == width * height) { "Frame pixel count does not match GIF dimensions." }
-            output.write(byteArrayOf(0x21, 0xF9.toByte(), 0x04, 0x04, 0x0A, 0x00, 0x00, 0x00))
+            output.write(byteArrayOf(0x21, 0xF9.toByte(), 0x04, 0x04))
+            writeShort(delayCs)
+            output.write(byteArrayOf(0x00, 0x00))
             output.write(0x2C)
             writeShort(0)
             writeShort(0)
