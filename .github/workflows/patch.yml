@@ -1,0 +1,38 @@
+name: Apply patch.zip
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ patch.zip ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: apply-patch
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Unzip, apply, commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f patch.zip || { echo "No patch.zip"; exit 0; }
+          # The Actions token cannot push workflow files, so those are skipped.
+          unzip -o patch.zip -x '.github/workflows/*' '__MACOSX/*' '*.DS_Store'
+          if [ -f patch.py ]; then python3 patch.py; rm patch.py; fi
+          rm patch.zip
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Apply patch.zip"
+          git push
+          # Pushes made by this token do not trigger workflows, so start the APK build here.
+          gh workflow run build-apk.yml --ref "$GITHUB_REF_NAME"
